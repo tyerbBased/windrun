@@ -1,0 +1,16 @@
+# Build output
+/target
+
+# Logs and screenshots from local testing
+build.log
+release.log
+shot*.png
+
+# Local backups
+*.bak
+src/backup/
+*.rar
+
+# Editors
+.vscode/
+.idea/
