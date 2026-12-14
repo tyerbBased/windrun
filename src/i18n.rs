@@ -76,6 +76,7 @@ strings! {
     ValOff => ["off", "вимк.", "wył."],
     ValSet => ["set", "задано", "ustawiony"],
     ValNotSet => ["not set", "не задано", "nie ustawiono"],
+    ValAuto => ["auto", "авто", "auto"],
     ValEnter => ["Enter", "Enter", "Enter"],
 
     // Mode titles
@@ -120,9 +121,9 @@ strings! {
         "Pisz, aby szukać   ↑↓ ruch   Enter odinstaluj   Esc wstecz"
     ],
     HintSettings => [
-        "↑↓ move   1-8 edit/toggle   Enter edit/toggle   Esc back",
-        "↑↓ вибір   1-8 змінити   Enter змінити   Esc назад",
-        "↑↓ ruch   1-8 zmień   Enter zmień   Esc wstecz"
+        "↑↓ move   1-9 edit/toggle   Enter edit/toggle   Esc back",
+        "↑↓ вибір   1-9 змінити   Enter змінити   Esc назад",
+        "↑↓ ruch   1-9 zmień   Enter zmień   Esc wstecz"
     ],
     HintPower => [
         "↑↓ move   1-7 run   Enter run   Esc back",
@@ -161,6 +162,7 @@ strings! {
     SetApiKey => ["Gemini API key", "Ключ API Gemini", "Klucz API Gemini"],
     SetModel => ["Gemini model", "Модель Gemini", "Model Gemini"],
     SetLanguage => ["Language", "Мова", "Język"],
+    SetThemeStyle => ["Theme style", "Стиль теми", "Styl motywu"],
     SetAutorun => ["Start with Windows", "Запуск разом із Windows", "Uruchamiaj z systemem Windows"],
     SetReindex => ["Reindex apps", "Переіндексувати програми", "Zindeksuj aplikacje ponownie"],
     SetOpenConfig => ["Open config folder", "Відкрити теку конфігурації", "Otwórz folder konfiguracji"],

@@ -50,7 +50,7 @@ impl Mode {
             Mode::Essentials => (420, 414),
             Mode::Install => (760, 488),
             Mode::Uninstall => (760, 463),
-            Mode::Settings => (620, 454),
+            Mode::Settings => (620, 500),
             Mode::Power => (440, 400),
             Mode::PowerTimer => (500, 330),
             Mode::Ai => (760, 560),

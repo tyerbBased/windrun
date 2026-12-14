@@ -18,7 +18,7 @@ use windows::Win32::Foundation::{
 use windows::Win32::System::Registry::{
     RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, RegQueryValueExW, HKEY,
     HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, REG_EXPAND_SZ, REG_SAM_FLAGS,
-    REG_SZ, REG_VALUE_TYPE, RRF_RT_REG_DWORD,
+    REG_SZ, REG_VALUE_TYPE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
 };
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -699,24 +699,51 @@ pub fn remove_autorun() {
         .status();
 }
 
+const PERSONALIZE_KEY: &str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+const DWM_KEY: &str = "SOFTWARE\\Microsoft\\Windows\\DWM";
+/// First Windows 11 build number (21H2).
+const WINDOWS_11_BUILD: u32 = 22000;
+/// Default Windows blue, used when the accent colour cannot be read.
+const DEFAULT_ACCENT: u32 = 0x0078d4;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Theme {
+    /// `AppsUseLightTheme == 0`. Windows versions without the value are light.
     pub dark: bool,
     pub blur: bool,
+    /// Windows accent colour as 0xRRGGBB.
+    pub accent: u32,
+    /// True when this Windows is Windows 11 (build 22000 or newer); decides the
+    /// default look when `config.theme_style` is not set.
+    pub windows11: bool,
 }
 
 impl Theme {
     pub fn read() -> Self {
         Self {
-            dark: reg_dword("AppsUseLightTheme").map(|value| value == 0).unwrap_or(true),
+            dark: reg_dword("AppsUseLightTheme").map(|value| value == 0).unwrap_or(false),
             blur: reg_dword("EnableTransparency").map(|value| value == 1).unwrap_or(false),
+            accent: reg_dword_at(DWM_KEY, "AccentColor")
+                .map(|abgr| {
+                    // The registry stores 0xAABBGGRR.
+                    let r = abgr & 0xff;
+                    let g = (abgr >> 8) & 0xff;
+                    let b = (abgr >> 16) & 0xff;
+                    (r << 16) | (g << 8) | b
+                })
+                .unwrap_or(DEFAULT_ACCENT),
+            windows11: windows_build().map(|build| build >= WINDOWS_11_BUILD).unwrap_or(false),
         }
     }
 }
 
 fn reg_dword(name: &str) -> Option<u32> {
+    reg_dword_at(PERSONALIZE_KEY, name)
+}
+
+fn reg_dword_at(subkey: &str, name: &str) -> Option<u32> {
     unsafe {
-        let subkey = wide("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+        let subkey = wide(subkey);
         let value_name = wide(name);
         let mut value: u32 = 0;
         let mut size = std::mem::size_of::<u32>() as u32;
@@ -730,6 +757,31 @@ fn reg_dword(name: &str) -> Option<u32> {
             Some(&mut size),
         );
         (result == WIN32_ERROR(0)).then_some(value)
+    }
+}
+
+/// Windows build number, read from the `CurrentBuildNumber` value under
+/// `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion`.
+fn windows_build() -> Option<u32> {
+    unsafe {
+        let subkey = wide("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
+        let value_name = wide("CurrentBuildNumber");
+        let mut buffer = [0u16; 32];
+        let mut size = (buffer.len() * std::mem::size_of::<u16>()) as u32;
+        let result = RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(subkey.as_ptr()),
+            PCWSTR(value_name.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buffer.as_mut_ptr() as *mut core::ffi::c_void),
+            Some(&mut size),
+        );
+        if result != WIN32_ERROR(0) {
+            return None;
+        }
+        let len = buffer.iter().position(|&unit| unit == 0).unwrap_or(buffer.len());
+        String::from_utf16_lossy(&buffer[..len]).trim().parse().ok()
     }
 }
 

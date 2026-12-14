@@ -1,6 +1,6 @@
 use crate::ai::{self, ChatMessage, Provider, Role};
 use crate::chats::{self, Chat};
-use crate::config::{self, CatalogApp};
+use crate::config::{self, CatalogApp, ThemeStyle};
 use crate::i18n::{self, Key};
 use crate::index::AppEntry;
 use crate::modes::Mode;
@@ -45,33 +45,100 @@ struct Palette {
     border: u32,
     text: u32,
     muted: u32,
+    /// Background of the selected row (base grey tinted with the accent).
     selected: u32,
+    /// Accent used for fills: selection bar, selected tile, caret, borders.
     accent: u32,
+    /// Accent adjusted to stay readable as text on `bg`.
+    accent_text: u32,
+    /// Text colour that is readable on top of `accent`.
+    on_accent: u32,
+    /// The 1 px outline drawn around the whole window.
+    window_edge: u32,
+    /// Corner radii in px; 0 for the square Windows 10 look.
+    r_row: f32,
+    r_tile: f32,
+    r_box: f32,
+    win11: bool,
 }
 
-fn palette(theme: platform::Theme) -> Palette {
-    if theme.dark {
-        Palette {
-            bg: 0x0e0e0e,
-            alpha: 190,
-            panel: 0x181818,
-            border: 0x2c2c2c,
-            text: 0xf2f2f2,
-            muted: 0x888888,
-            selected: 0x262626,
-            accent: 0xffffff,
-        }
+/// Linear blend of two 0xRRGGBB colours; `percent` is how much of `b` to use.
+fn mix(a: u32, b: u32, percent: u32) -> u32 {
+    let channel = |shift: u32| {
+        let x = (a >> shift) & 0xff;
+        let y = (b >> shift) & 0xff;
+        ((x * (100 - percent) + y * percent) / 100) & 0xff
+    };
+    (channel(16) << 16) | (channel(8) << 8) | channel(0)
+}
+
+/// Rough perceived brightness of a 0xRRGGBB colour, 0..=255.
+fn luminance(color: u32) -> u32 {
+    let r = (color >> 16) & 0xff;
+    let g = (color >> 8) & 0xff;
+    let b = color & 0xff;
+    (r * 299 + g * 587 + b * 114) / 1000
+}
+
+/// Light/dark comes from Windows (`theme.dark`); `style` picks the Windows 10
+/// (square, accent bar, accent-coloured selection) or Windows 11 (rounded,
+/// pill indicator, soft surfaces) look.
+fn palette(theme: platform::Theme, style: ThemeStyle) -> Palette {
+    let win11 = style == ThemeStyle::Windows11;
+    let dark = theme.dark;
+    let (bg, alpha, panel, border, text, muted, base_selected) = match (win11, dark) {
+        (false, true) => (0x1f1f1f, 205u8, 0x2b2b2b, 0x3f3f3f, 0xffffff, 0xa6a6a6, 0x333333),
+        (false, false) => (0xf2f2f2, 215u8, 0xffffff, 0xcccccc, 0x000000, 0x5c5c5c, 0xe1e1e1),
+        (true, true) => (0x202020, 210u8, 0x2c2c2c, 0x3a3a3a, 0xffffff, 0x9d9d9d, 0x323232),
+        (true, false) => (0xf3f3f3, 220u8, 0xfbfbfb, 0xe0e0e0, 0x1a1a1a, 0x616161, 0xe8e8e8),
+    };
+    let lum = luminance(theme.accent);
+    let accent = if dark && lum < 70 {
+        mix(theme.accent, 0xffffff, 35)
+    } else if !dark && lum > 200 {
+        mix(theme.accent, 0x000000, 25)
     } else {
-        Palette {
-            bg: 0xf6f6f6,
-            alpha: 205,
-            panel: 0xffffff,
-            border: 0xd2d2d2,
-            text: 0x111111,
-            muted: 0x666666,
-            selected: 0xe7e7e7,
-            accent: 0x000000,
-        }
+        theme.accent
+    };
+    let accent_text = if dark {
+        mix(accent, 0xffffff, if lum < 110 { 45 } else { 25 })
+    } else {
+        mix(accent, 0x000000, if lum > 150 { 45 } else { 15 })
+    };
+    let on_accent = if luminance(accent) > 150 { 0x000000 } else { 0xffffff };
+    let selected = mix(base_selected, accent, if dark { 18 } else { 12 });
+    let window_edge = if win11 { border } else { mix(border, accent, 55) };
+    let (r_row, r_tile, r_box) = if win11 { (6., 5., 6.) } else { (0., 0., 0.) };
+    Palette {
+        bg,
+        alpha,
+        panel,
+        border,
+        text,
+        muted,
+        selected,
+        accent,
+        accent_text,
+        on_accent,
+        window_edge,
+        r_row,
+        r_tile,
+        r_box,
+        win11,
+    }
+}
+
+/// Selection indicator at the left edge of a row: a full-height bar in the
+/// Windows 10 style, a short rounded pill in the Windows 11 style.
+fn selection_bar(p: &Palette, selected: bool) -> gpui::Div {
+    let bar = div()
+        .flex_none()
+        .w(px(3.))
+        .bg(if selected { rgb(p.accent) } else { rgba(0x00000000) });
+    if p.win11 {
+        bar.h(px(16.)).rounded(px(2.))
+    } else {
+        bar.h(px(42.))
     }
 }
 
@@ -171,6 +238,24 @@ impl WindRun {
         i18n::t(self.config.language, key)
     }
 
+    /// The look in use: the user's choice, else Windows 11 on Windows 11 and
+    /// Windows 10 on anything older.
+    fn style(&self) -> ThemeStyle {
+        self.config.theme_style.unwrap_or(if self.theme.windows11 {
+            ThemeStyle::Windows11
+        } else {
+            ThemeStyle::Windows10
+        })
+    }
+
+    /// Follow Windows live: dark/light and accent can change while WindRun runs.
+    /// Blur is decided once when the window is created, so it is not refreshed.
+    fn refresh_theme(&mut self) {
+        let fresh = platform::Theme::read();
+        self.theme.dark = fresh.dark;
+        self.theme.accent = fresh.accent;
+    }
+
     fn timer_in(&self, restart: bool, remaining: u64) -> String {
         let key = if restart { Key::TimerRestartIn } else { Key::TimerShutdownIn };
         i18n::fmt1(self.tr(key), &format_hms(remaining))
@@ -186,6 +271,7 @@ impl WindRun {
                 let updated = this.update(cx, |this, cx| {
                     let mut dirty = false;
                     if let Some(mode) = pending {
+                        this.refresh_theme();
                         this.switch_mode(mode, cx);
                         dirty = true;
                     }
@@ -735,6 +821,12 @@ impl WindRun {
                 self.status = Some(self.tr(Key::StSaved).to_string());
             }
             3 => {
+                let next = self.style().other();
+                self.config.theme_style = Some(next);
+                self.config.save();
+                self.status = Some(self.tr(Key::StSaved).to_string());
+            }
+            4 => {
                 self.config.register_autorun = !self.config.register_autorun;
                 if self.config.register_autorun {
                     platform::register_autorun();
@@ -743,7 +835,7 @@ impl WindRun {
                 }
                 self.config.save();
             }
-            4 => {
+            5 => {
                 self.busy = true;
                 self.status = Some(self.tr(Key::StReindexing).to_string());
                 let tx = self.tx.clone();
@@ -752,11 +844,11 @@ impl WindRun {
                     let _ = tx.send(UiEvent::Index(entries));
                 });
             }
-            5 => {
+            6 => {
                 let dir = config::roaming_dir();
                 std::thread::spawn(move || platform::open_folder(&dir));
             }
-            6 => {
+            7 => {
                 let dir = config::local_dir();
                 std::thread::spawn(move || platform::open_folder(&dir));
             }
@@ -1014,13 +1106,13 @@ impl WindRun {
                     let _ = text;
                 }
                 if key == "up" {
-                    self.settings_sel = step(self.settings_sel, -1, 8);
+                    self.settings_sel = step(self.settings_sel, -1, 9);
                     cx.notify();
                 } else if key == "down" {
-                    self.settings_sel = step(self.settings_sel, 1, 8);
+                    self.settings_sel = step(self.settings_sel, 1, 9);
                     cx.notify();
                 } else if let Some(index) = number_key(key) {
-                    if index < 8 {
+                    if index < 9 {
                         self.settings_sel = index;
                         self.activate_setting(cx);
                         cx.notify();
@@ -1135,7 +1227,7 @@ impl WindRun {
                     .child(
                         div()
                             .text_size(px(11.))
-                            .text_color(rgb(p.muted))
+                            .text_color(rgb(p.accent_text))
                             .child(title.to_uppercase()),
                     )
                     .child(
@@ -1164,15 +1256,32 @@ impl WindRun {
             self.query.clone()
         };
         let color = if self.query.is_empty() { p.muted } else { p.text };
+        // Windows 10: square box with an accent outline. Windows 11: rounded
+        // box with a neutral outline and a thin accent line along the bottom.
         div()
             .flex()
-            .items_center()
-            .gap_3()
+            .flex_col()
             .w_full()
             .h(px(40.))
-            .child(div().text_size(px(20.)).text_color(rgb(p.muted)).child(">"))
-            .child(div().flex_1().text_size(px(22.)).text_color(rgb(color)).child(text))
-            .child(div().w(px(2.)).h(px(22.)).bg(rgb(p.accent)))
+            .rounded(px(p.r_box))
+            .border_1()
+            .border_color(if p.win11 { rgb(p.border) } else { rgb(p.accent) })
+            .bg(rgb(p.panel))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .items_center()
+                    .gap_3()
+                    .w_full()
+                    .px_3()
+                    .child(div().text_size(px(18.)).text_color(rgb(p.accent_text)).child(">"))
+                    .child(div().flex_1().text_size(px(20.)).text_color(rgb(color)).child(text))
+                    .child(div().w(px(2.)).h(px(20.)).bg(rgb(p.accent))),
+            )
+            .when(p.win11, |this| {
+                this.child(div().flex_none().h(px(2.)).mx_2().rounded(px(1.)).bg(rgb(p.accent)))
+            })
     }
 
     fn footer(&self, p: &Palette) -> impl IntoElement {
@@ -1207,7 +1316,7 @@ impl WindRun {
             .text_size(px(11.))
             .text_color(rgb(p.muted))
             .child(hint)
-            .child(status.unwrap_or_default())
+            .child(div().text_color(rgb(p.accent_text)).child(status.unwrap_or_default()))
     }
 
     fn rows_view(&self, p: &Palette) -> impl IntoElement {
@@ -1245,20 +1354,22 @@ impl WindRun {
                     .items_center()
                     .gap_3()
                     .h(px(42.))
-                    .px_3()
+                    .pr_3()
                     .w_full()
-                    .rounded(px(4.))
+                    .rounded(px(p.r_row))
                     .bg(background)
+                    .child(selection_bar(p, selected))
                     .child(
                         div()
                             .flex()
+                            .flex_none()
                             .items_center()
                             .justify_center()
                             .size(px(26.))
-                            .rounded(px(4.))
-                            .bg(rgb(p.panel))
+                            .rounded(px(p.r_tile))
+                            .bg(if selected { rgb(p.accent) } else { rgb(p.panel) })
                             .text_size(px(12.))
-                            .text_color(rgb(p.muted))
+                            .text_color(if selected { rgb(p.on_accent) } else { rgb(p.muted) })
                             .child(icon),
                     )
                     .child(
@@ -1269,7 +1380,13 @@ impl WindRun {
                             .when(mono, |this| this.font_family("Consolas").text_size(px(18.)))
                             .child(title),
                     )
-                    .child(div().flex_none().text_size(px(11.)).text_color(rgb(p.muted)).child(hint)),
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(11.))
+                            .text_color(if selected { rgb(p.accent_text) } else { rgb(p.muted) })
+                            .child(hint),
+                    ),
             );
         }
         list
@@ -1293,17 +1410,18 @@ impl WindRun {
                     .items_center()
                     .gap_3()
                     .h(px(42.))
-                    .px_3()
+                    .pr_3()
                     .w_full()
-                    .rounded(px(4.))
+                    .rounded(px(p.r_row))
                     .bg(if is_selected { rgb(p.selected) } else { rgba(0x00000000) })
+                    .child(selection_bar(p, is_selected))
                     .when(numbered, |row| {
                         row.child(
                             div()
                                 .flex_none()
                                 .w(px(14.))
                                 .text_size(px(11.))
-                                .text_color(rgb(p.muted))
+                                .text_color(if is_selected { rgb(p.accent_text) } else { rgb(p.muted) })
                                 .child(if index < 9 { (index + 1).to_string() } else { String::new() }),
                         )
                     })
@@ -1321,7 +1439,7 @@ impl WindRun {
                             .max_w(px(340.))
                             .text_ellipsis()
                             .text_size(px(11.))
-                            .text_color(rgb(p.muted))
+                            .text_color(if is_selected { rgb(p.accent_text) } else { rgb(p.muted) })
                             .child(detail.clone()),
                     ),
             );
@@ -1356,11 +1474,11 @@ impl WindRun {
             .w_full()
             .h(px(40.))
             .px_3()
-            .rounded(px(6.))
+            .rounded(px(p.r_box))
             .border_1()
-            .border_color(rgb(p.border))
+            .border_color(if p.win11 { rgb(p.border) } else { rgb(p.accent) })
             .bg(rgb(p.panel))
-            .child(div().text_size(px(16.)).text_color(rgb(p.muted)).child(">"))
+            .child(div().text_size(px(16.)).text_color(rgb(p.accent_text)).child(">"))
             .child(
                 div()
                     .flex_1()
@@ -1405,7 +1523,7 @@ impl WindRun {
                                         .w_full()
                                         .px_3()
                                         .py_2()
-                                        .rounded(px(6.))
+                                        .rounded(px(p.r_box))
                                         .bg(rgb(p.panel))
                                         .text_size(px(14.))
                                         .child(message.text.clone()),
@@ -1420,7 +1538,7 @@ impl WindRun {
                             .items_center()
                             .px_2()
                             .h(px(22.))
-                            .rounded(px(4.))
+                            .rounded(px(p.r_tile))
                             .border_1()
                             .border_color(rgb(border))
                             .text_size(px(11.))
@@ -1446,7 +1564,7 @@ impl WindRun {
                                         .child(
                                             div()
                                                 .text_size(px(10.))
-                                                .text_color(rgb(p.muted))
+                                                .text_color(rgb(p.accent_text))
                                                 .child(label.clone()),
                                         )
                                         .child(button),
@@ -1567,10 +1685,16 @@ impl WindRun {
                     Some((SettingsField::Model, buffer)) => format!("{buffer}_"),
                     _ => self.config.gemini.model.clone(),
                 };
+                let theme_value = if self.config.theme_style.is_some() {
+                    self.style().label().to_string()
+                } else {
+                    format!("{} ({})", self.style().label(), self.tr(Key::ValAuto))
+                };
                 let rows = vec![
                     (self.tr(Key::SetApiKey).to_string(), key_value),
                     (self.tr(Key::SetModel).to_string(), model_value),
                     (self.tr(Key::SetLanguage).to_string(), self.config.language.native_name().to_string()),
+                    (self.tr(Key::SetThemeStyle).to_string(), theme_value),
                     (
                         self.tr(Key::SetAutorun).to_string(),
                         if self.config.register_autorun { self.tr(Key::ValOn).to_string() } else { self.tr(Key::ValOff).to_string() },
@@ -1580,7 +1704,7 @@ impl WindRun {
                     (self.tr(Key::SetOpenData).to_string(), String::new()),
                     (self.tr(Key::Back).to_string(), String::new()),
                 ];
-                self.simple_list(p, &rows, self.settings_sel, 8, true).into_any_element()
+                self.simple_list(p, &rows, self.settings_sel, 9, true).into_any_element()
             }
             Mode::Power => {
                 let timer_detail = match self.active_timer {
@@ -1621,7 +1745,7 @@ impl WindRun {
                                     .justify_center()
                                     .w(px(96.))
                                     .h(px(68.))
-                                    .rounded(px(6.))
+                                    .rounded(px(p.r_box))
                                     .border_1()
                                     .border_color(if selected { rgb(p.accent) } else { rgb(p.border) })
                                     .bg(rgb(p.panel))
@@ -1667,7 +1791,7 @@ impl WindRun {
                     .child(
                         div()
                             .text_size(px(13.))
-                            .text_color(if active.is_some() { rgb(p.accent) } else { rgb(p.muted) })
+                            .text_color(if active.is_some() { rgb(p.accent_text) } else { rgb(p.muted) })
                             .child(active.unwrap_or_else(|| self.tr(Key::TimerNotScheduled).to_string())),
                     )
                     .child(
@@ -1718,7 +1842,7 @@ impl Render for WindRun {
             let mode = self.mode;
             window.on_next_frame(move |_, _| platform::show_centered(mode));
         }
-        let p = palette(self.theme);
+        let p = palette(self.theme, self.style());
         let background = if self.theme.blur {
             rgba(((p.bg << 8) | p.alpha as u32) as u32)
         } else {
@@ -1729,6 +1853,8 @@ impl Render for WindRun {
             .flex_col()
             .size_full()
             .bg(background)
+            .border_1()
+            .border_color(rgb(p.window_edge))
             .overflow_hidden()
             .font_family("Segoe UI")
             .text_color(rgb(p.text))

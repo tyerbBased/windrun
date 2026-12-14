@@ -20,6 +20,35 @@ pub struct Config {
     /// Which AI provider new chats use. Only "gemini" is implemented.
     #[serde(default)]
     pub provider: Provider,
+    /// Visual style: "windows10" or "windows11". Missing = automatic (Windows 11
+    /// look on Windows 11, Windows 10 look on everything older).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme_style: Option<ThemeStyle>,
+}
+
+/// Which Windows design language the UI imitates. Light/dark always follows
+/// the Windows app mode and is not stored here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeStyle {
+    Windows10,
+    Windows11,
+}
+
+impl ThemeStyle {
+    pub fn other(self) -> Self {
+        match self {
+            ThemeStyle::Windows10 => ThemeStyle::Windows11,
+            ThemeStyle::Windows11 => ThemeStyle::Windows10,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ThemeStyle::Windows10 => "Windows 10",
+            ThemeStyle::Windows11 => "Windows 11",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -50,6 +79,7 @@ impl Default for Config {
             recent: Vec::new(),
             language: Lang::default(),
             provider: Provider::default(),
+            theme_style: None,
         }
     }
 }

@@ -112,7 +112,7 @@ Touch points:
 - The mode size if the list no longer fits (usually `simple_list` scrolls, but
   check the window height).
 
-Menu counts today: Essentials 7, Settings 8, Power 7, PowerTimer 3 fields. The
+Menu counts today: Essentials 7, Settings 9, Power 7, PowerTimer 3 fields. The
 Chats list is a search-less list (no number keys).
 
 Every visible string needs a `Key` row in `i18n.rs` with English, Ukrainian and
@@ -160,6 +160,17 @@ Touch points:
 - If persisted: call `self.config.save()`.
 
 Settings edit fields already support Ctrl+V, Backspace, Enter to save, Esc to cancel.
+
+### Change colours, radii or the Windows 10/11 look
+
+- Everything visual comes from `palette(theme, style)` in `src/ui.rs` (colours,
+  accent, `r_row`/`r_tile`/`r_box`, `win11`). Add a field there instead of a
+  literal in a render function.
+- `selection_bar` draws the row indicator; row height 42 and `gap_1` must not
+  change per style, because `Mode::size()` is tuned to them.
+- Light/dark is `Theme.dark` (Windows setting); do not add a dark/light setting.
+- The style choice is `Config.theme_style` (`Option`, `None` = automatic by
+  Windows build). Do not make the HWND itself rounded.
 
 ### Change search ranking or ordering
 

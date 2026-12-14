@@ -2,8 +2,9 @@
 
 WindRun is a Windows-only, keyboard-first desktop launcher written in Rust with
 GPUI 0.3.0. It is one hidden, borderless, always-on-top window that resizes and
-re-centers itself for every screen. It is styled like Windows 10: black-and-white,
-Segoe UI, optional acrylic blur.
+re-centers itself for every screen. It imitates Windows: a Windows 10 look
+(square, accent bar) or a Windows 11 look (rounded, pill indicator), each in
+light and dark, Segoe UI, Windows accent colour, optional acrylic blur.
 
 The project is feature-complete for its v1.0 scope. Treat it as a working product,
 not a greenfield prototype. Prefer small, surgical changes over rewrites.
@@ -87,7 +88,8 @@ not a greenfield prototype. Prefer small, surgical changes over rewrites.
   its work area (`GetCursorPos` + `MonitorFromPoint` + `GetMonitorInfoW`).
 - Blur is enabled only when
   `HKCU\...\Themes\Personalize\EnableTransparency == 1`. Otherwise the window is
-  opaque. Theme is read once at startup.
+  opaque. That blur decision is made once at startup; light/dark and the accent
+  colour are re-read every time a hotkey opens the window (`refresh_theme`).
 
 ### UI event loop (`src/ui.rs`)
 
@@ -114,7 +116,7 @@ comment calls them logical pixels, but the Win32 path uses them as-is).
 | `Essentials` | 420x414 | Seven-item essentials menu |
 | `Install` | 760x488 | Searchable winget/URL catalog from `config.json` |
 | `Uninstall` | 760x463 | Searchable list of installed winget packages |
-| `Settings` | 620x454 | Gemini key/model, language, autorun, reindex, folders (8 rows) |
+| `Settings` | 620x500 | Gemini key/model, language, theme style, autorun, reindex, folders (9 rows) |
 | `Power` | 440x400 | Lock/sleep/sign out/restart/shutdown/timer |
 | `PowerTimer` | 500x330 | HH:MM:SS restart/shutdown timer |
 | `Ai` | 760x560 | One AI conversation: messages, Copy buttons, reply box |
@@ -139,7 +141,7 @@ hint match in `WindRun::footer`.
 | `src/gemini.rs` | Gemini REST request (sends the whole chat history) and error mapping | Gemini behavior |
 | `src/ai.rs` | `Provider`, `ChatMessage`, `Role`, `ai::ask` dispatch (only Gemini implemented) | Adding OpenRouter / DeepSeek / ChatGPT |
 | `src/chats.rs` | `Chat` type, load/save of `chats.json` | Chat storage |
-| `src/config.rs` | JSON config schema, defaults, paths, save/load | Settings and install catalog |
+| `src/config.rs` | JSON config schema, `ThemeStyle`, defaults, paths, save/load | Settings and install catalog |
 | `src/i18n.rs` | `Lang` (en/uk/pl), `Key` enum, `t(lang, key)`, `fmt1` | Every user-visible string |
 
 ### Key functions in `src/ui.rs`
@@ -167,6 +169,9 @@ Search for these names rather than relying on line numbers:
 - `rows_view` / `simple_list` — result rendering.
 - `body` — per-mode content.
 - `render` — root layout and `on_key_down`.
+- `palette` / `mix` / `luminance` / `selection_bar` — the look: four colour sets
+  (Windows 10/11 × dark/light) plus the Windows accent; free functions.
+- `style` / `refresh_theme` — effective `ThemeStyle`; live re-read of dark/accent.
 - `step` / `number_key` — wrap-around and 1–9 shortcuts.
 - `body(p, cx)` takes the GPUI context because the Copy buttons register click listeners.
 - `resolve_installed` — registry display names → indexed apps.
@@ -185,7 +190,8 @@ Search for these names rather than relying on line numbers:
 - `winget_install_window` / `winget_uninstall_window` / `winget_window` / `winget_list`.
 - `power` / `power_timer` / `cancel_power_timer`.
 - `register_autorun` / `remove_autorun`.
-- `Theme::read` — dark mode and transparency.
+- `Theme::read` — dark mode, transparency, accent colour (`DWM\AccentColor`) and
+  whether this is Windows 11 (build ≥ 22000, from `CurrentBuildNumber`).
 
 ## Launch-screen data flow
 
@@ -270,6 +276,16 @@ score and name. The Launch screen shows 8 results.
 - **Power timer** accepts HH:MM:SS, clamps the effective countdown to at least 10 s,
   keeps the window open, shows a live countdown, and `Enter` cancels a running timer.
   Logoff/restart/shutdown from the Power menu require a second Enter to confirm.
+- **Look and theme**: light/dark always follows
+  `HKCU\...\Themes\Personalize\AppsUseLightTheme` (missing value = light) and is
+  not a setting. Settings > Theme style toggles Windows 10 ↔ Windows 11 and saves
+  `theme_style` in `config.json`. While `theme_style` is absent, the look is
+  automatic: Windows 11 on build ≥ 22000, Windows 10 on anything older. All
+  colours and corner radii come from `palette(theme, style)`; `ui.rs` must not
+  hard-code colours or radii. Row height (42) and gap stay identical in both
+  styles so mode sizes do not depend on the style. The window itself stays
+  rectangular in both styles; only inner elements are rounded in the Windows 11
+  look.
 - **Blur** only when Windows transparency is enabled; otherwise solid.
 - **Focus loss hides the window** after about 140 ms.
 
@@ -289,6 +305,7 @@ score and name. The Launch screen shows 8 results.
 {
   "gemini": { "api_key": "", "model": "gemini-flash-latest" },
   "language": "en",
+  "theme_style": "windows11",
   "provider": "gemini",
   "register_autorun": true,
   "recent": [],
@@ -300,7 +317,8 @@ score and name. The Launch screen shows 8 results.
 ```
 
 Each `apps` entry needs either `winget` or `url`. `note` is optional.
-`language` is `en`, `uk` or `pl`. `provider` is `gemini` (`openrouter`, `deepseek`,
+`language` is `en`, `uk` or `pl`. `theme_style` is `windows10` or `windows11`;
+omit it for the automatic choice. `provider` is `gemini` (`openrouter`, `deepseek`,
 `openai` are reserved and not implemented).
 
 ## Indexing details
@@ -352,6 +370,8 @@ old timestamp). Refresh the timestamps and rebuild:
 ## Known rough edges / accepted limitations
 
 - Moving the window by dragging is laggy; the user explicitly accepted this.
+- The Windows 11 look has no rounded window corners (the frame is stripped and
+  the HWND is rectangular); only inner controls are rounded.
 - DPI scaling is not specially handled; mode sizes are physical pixels.
 - Localization covers everything drawn by `ui.rs`. Still English only: error
   texts from `gemini.rs`/`ai.rs`, the text inside the winget PowerShell windows,
