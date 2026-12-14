@@ -25,6 +25,14 @@ Windows only. Licensed under **MIT OR Apache-2.0**.
 - Interface in English, Українська and Polski.
 - Blurred background when Windows transparency is on, solid otherwise.
 
+## How to install
+
+Install WindRun via `winget`:
+
+```powershell
+winget install tyerbBased.WindRun
+```
+
 ## Building from source
 
 ### Requirements
