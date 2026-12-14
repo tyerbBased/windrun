@@ -128,6 +128,54 @@ fn palette(theme: platform::Theme, style: ThemeStyle) -> Palette {
     }
 }
 
+/// The blinking text caret: a 2 px bar that keeps its space while hidden so
+/// the layout does not jump.
+fn caret(p: &Palette, on: bool, height: f32) -> gpui::Div {
+    div()
+        .flex_none()
+        .w(px(2.))
+        .h(px(height))
+        .bg(if on { rgb(p.text) } else { rgba(0x00000000) })
+}
+
+/// Width of one character in em, deliberately a little generous so text that
+/// is judged to fit really fits.
+fn glyph_em(c: char) -> f32 {
+    match c {
+        ' ' | 'i' | 'l' | 'j' | '.' | ',' | ':' | ';' | '!' | '|' | '\'' | 'і' | 'ї' => 0.3,
+        'f' | 't' | 'r' | 'I' | '(' | ')' | '[' | ']' | '-' | '/' | '\\' | '"' => 0.42,
+        'm' | 'w' | 'M' | 'W' | '@' | '%' | 'ш' | 'щ' | 'ж' | 'ю' | 'Ш' | 'Щ' | 'Ж' | 'Ю' => 0.95,
+        c if (c as u32) >= 0x2E80 => 1.05,
+        c if c.is_uppercase() => 0.72,
+        _ => 0.6,
+    }
+}
+
+fn text_px(text: &str, size: f32) -> f32 {
+    text.chars().map(glyph_em).sum::<f32>() * size
+}
+
+/// Keep the end of `text` so it fits in `max_px` at `size` px (an ellipsis
+/// marks the cut). Used for input boxes, where the caret sits at the end.
+fn fit_tail(text: &str, size: f32, max_px: f32) -> String {
+    if text_px(text, size) <= max_px {
+        return text.to_string();
+    }
+    let budget = max_px - glyph_em('…') * size;
+    let mut used = 0.0;
+    let mut kept: Vec<char> = Vec::new();
+    for c in text.chars().rev() {
+        let width = glyph_em(c) * size;
+        if used + width > budget {
+            break;
+        }
+        used += width;
+        kept.push(c);
+    }
+    kept.reverse();
+    format!("…{}", kept.into_iter().collect::<String>())
+}
+
 /// Selection indicator at the left edge of a row: a full-height bar in the
 /// Windows 10 style, a short rounded pill in the Windows 11 style.
 fn selection_bar(p: &Palette, selected: bool) -> gpui::Div {
@@ -179,6 +227,15 @@ pub struct WindRun {
     ai_busy: bool,
     ai_error: Option<String>,
     chat_scroll: ScrollHandle,
+    /// Indices into `chats` that match the Chats search, best first.
+    chats_view: Vec<usize>,
+    hotkey_sel: usize,
+    /// Hotkeys screen: the action whose new shortcut is being captured.
+    hotkey_capture: Option<usize>,
+    /// Actions whose shortcut could not be registered (another program owns it).
+    hotkey_failed: Vec<usize>,
+    caret_on: bool,
+    blink_epoch: u64,
 }
 
 impl WindRun {
@@ -227,9 +284,16 @@ impl WindRun {
             ai_busy: false,
             ai_error: None,
             chat_scroll: ScrollHandle::new(),
+            chats_view: Vec::new(),
+            hotkey_sel: 0,
+            hotkey_capture: None,
+            hotkey_failed: Vec::new(),
+            caret_on: true,
+            blink_epoch: chats::now_millis(),
         };
         app.install = app.config.apps.clone();
         app.recompute_install();
+        app.recompute_chats();
         app.recompute();
         app
     }
@@ -246,6 +310,20 @@ impl WindRun {
         } else {
             ThemeStyle::Windows10
         })
+    }
+
+    /// True while a text box with a caret is on screen.
+    fn has_text_input(&self) -> bool {
+        self.edit.is_some()
+            || matches!(
+                self.mode,
+                Mode::Launch | Mode::Install | Mode::Uninstall | Mode::Chats | Mode::Ai
+            )
+    }
+
+    /// Caret character for inline editing in Settings values.
+    fn caret_char(&self) -> &'static str {
+        if self.caret_on { "|" } else { " " }
     }
 
     /// Follow Windows live: dark/light and accent can change while WindRun runs.
@@ -291,6 +369,24 @@ impl WindRun {
                         this.handle_event(event, cx);
                         dirty = true;
                     }
+                    if this.hotkey_capture.is_some() && !platform::is_window_visible() {
+                        // The window lost focus while capturing: put the
+                        // shortcuts back so they keep working.
+                        this.hotkey_capture = None;
+                        platform::set_hotkeys(&this.config.hotkeys, false);
+                        dirty = true;
+                    }
+                    if let Some(failed) = platform::take_hotkey_failures() {
+                        this.hotkey_failed = failed;
+                        dirty = true;
+                    }
+                    let caret_on = (chats::now_millis().saturating_sub(this.blink_epoch) / 530) % 2 == 0;
+                    if caret_on != this.caret_on {
+                        this.caret_on = caret_on;
+                        if this.has_text_input() && platform::is_window_visible() {
+                            dirty = true;
+                        }
+                    }
                     if this.tick_timer() {
                         dirty = true;
                     }
@@ -309,6 +405,12 @@ impl WindRun {
     fn switch_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
         let was_visible = platform::is_window_visible();
         self.mode = mode;
+        platform::set_current_mode(mode);
+        if self.hotkey_capture.take().is_some() {
+            platform::set_hotkeys(&self.config.hotkeys, false);
+        }
+        self.caret_on = true;
+        self.blink_epoch = chats::now_millis();
         self.query.clear();
         self.selected = 0;
         self.rows.clear();
@@ -345,7 +447,10 @@ impl WindRun {
                 self.chat_scroll.scroll_to_bottom();
             }
             Mode::Chats => {
-                self.chats_sel = 0;
+                self.recompute_chats();
+            }
+            Mode::Hotkeys => {
+                self.hotkey_sel = 0;
             }
         }
         if was_visible {
@@ -435,6 +540,9 @@ impl WindRun {
                 }
             }
         }
+        if self.mode == Mode::Chats {
+            self.recompute_chats();
+        }
         cx.notify();
     }
 
@@ -496,6 +604,31 @@ impl WindRun {
         let view = rank_items(&self.query, &items);
         self.uninstall_view = view;
         self.uninstall_sel = 0;
+    }
+
+    /// Rebuild the filtered AI chats list (indices into `self.chats`). The
+    /// query matches chat titles first, then anything said in the chat.
+    fn recompute_chats(&mut self) {
+        let texts: Vec<String> = self
+            .chats
+            .iter()
+            .map(|chat| {
+                chat.messages
+                    .iter()
+                    .map(|message| message.text.as_str())
+                    .collect::<Vec<&str>>()
+                    .join("\n")
+            })
+            .collect();
+        let items: Vec<(&str, &str)> = self
+            .chats
+            .iter()
+            .zip(texts.iter())
+            .map(|(chat, text)| (chat.title.as_str(), text.as_str()))
+            .collect();
+        let view = rank_items(&self.query, &items);
+        self.chats_view = view;
+        self.chats_sel = 0;
     }
 
     /// Shared text editing for the search line: Backspace, Ctrl+V and typed
@@ -668,6 +801,7 @@ impl WindRun {
         self.current_chat = None;
         self.chat_from_list = false;
         self.mode = Mode::Ai;
+        platform::set_current_mode(Mode::Ai);
         self.schedule_resize(cx);
         self.send_message(question, cx);
     }
@@ -719,7 +853,8 @@ impl WindRun {
     }
 
     fn open_chat(&mut self, cx: &mut Context<Self>) {
-        let Some(chat) = self.chats.get(self.chats_sel) else { return };
+        let Some(&index) = self.chats_view.get(self.chats_sel) else { return };
+        let Some(chat) = self.chats.get(index) else { return };
         self.current_chat = Some(chat.id);
         self.chat_from_list = true;
         self.ai_error = None;
@@ -727,17 +862,18 @@ impl WindRun {
     }
 
     fn delete_selected_chat(&mut self) {
-        if self.chats_sel >= self.chats.len() {
+        let Some(&index) = self.chats_view.get(self.chats_sel) else { return };
+        if index >= self.chats.len() {
             return;
         }
-        let removed = self.chats.remove(self.chats_sel);
+        let removed = self.chats.remove(index);
         if self.current_chat == Some(removed.id) {
             self.current_chat = None;
         }
         chats::save(&self.chats);
-        if self.chats_sel >= self.chats.len() {
-            self.chats_sel = self.chats.len().saturating_sub(1);
-        }
+        let keep = self.chats_sel;
+        self.recompute_chats();
+        self.chats_sel = keep.min(self.chats_view.len().saturating_sub(1));
         self.status = Some(self.tr(Key::StChatDeleted).to_string());
     }
 
@@ -826,7 +962,8 @@ impl WindRun {
                 self.config.save();
                 self.status = Some(self.tr(Key::StSaved).to_string());
             }
-            4 => {
+            4 => self.switch_mode(Mode::Hotkeys, cx),
+            5 => {
                 self.config.register_autorun = !self.config.register_autorun;
                 if self.config.register_autorun {
                     platform::register_autorun();
@@ -835,7 +972,7 @@ impl WindRun {
                 }
                 self.config.save();
             }
-            5 => {
+            6 => {
                 self.busy = true;
                 self.status = Some(self.tr(Key::StReindexing).to_string());
                 let tx = self.tx.clone();
@@ -844,16 +981,63 @@ impl WindRun {
                     let _ = tx.send(UiEvent::Index(entries));
                 });
             }
-            6 => {
+            7 => {
                 let dir = config::roaming_dir();
                 std::thread::spawn(move || platform::open_folder(&dir));
             }
-            7 => {
+            8 => {
                 let dir = config::local_dir();
                 std::thread::spawn(move || platform::open_folder(&dir));
             }
             _ => self.switch_mode(Mode::Essentials, cx),
         }
+    }
+
+    /// Enter on a row of the Hotkeys screen: start capturing a new shortcut,
+    /// or go back from the last row.
+    fn activate_hotkey_row(&mut self, cx: &mut Context<Self>) {
+        if self.hotkey_sel >= config::HOTKEY_COUNT {
+            self.switch_mode(Mode::Settings, cx);
+            return;
+        }
+        self.hotkey_capture = Some(self.hotkey_sel);
+        self.status = None;
+        // Pause the global shortcuts so the combination is delivered to this
+        // window instead of triggering its current action.
+        platform::set_hotkeys(&self.config.hotkeys, true);
+    }
+
+    /// Keystroke while a new shortcut is being captured.
+    fn capture_hotkey(&mut self, event: &KeyDownEvent, action: usize) {
+        let key = event.keystroke.key.as_str();
+        let modifiers = &event.keystroke.modifiers;
+        let plain = !modifiers.control && !modifiers.alt && !modifiers.platform && !modifiers.shift;
+        if key == "escape" && plain {
+            self.hotkey_capture = None;
+            platform::set_hotkeys(&self.config.hotkeys, false);
+            return;
+        }
+        let Some(text) = platform::hotkey_from_keystroke(
+            modifiers.control,
+            modifiers.alt,
+            modifiers.shift,
+            modifiers.platform,
+            key,
+        ) else {
+            self.status = Some(self.tr(Key::StHotkeyInvalid).to_string());
+            return;
+        };
+        let taken = (0..config::HOTKEY_COUNT)
+            .any(|other| other != action && self.config.hotkeys.get(other).eq_ignore_ascii_case(&text));
+        if taken {
+            self.status = Some(self.tr(Key::StHotkeyDup).to_string());
+            return;
+        }
+        self.config.hotkeys.set(action, text);
+        self.config.save();
+        self.hotkey_capture = None;
+        self.status = Some(self.tr(Key::StSaved).to_string());
+        platform::set_hotkeys(&self.config.hotkeys, false);
     }
 
     fn activate_essentials(&mut self, cx: &mut Context<Self>) {
@@ -863,8 +1047,7 @@ impl WindRun {
             2 => self.switch_mode(Mode::Install, cx),
             3 => self.switch_mode(Mode::Uninstall, cx),
             4 => self.switch_mode(Mode::Settings, cx),
-            5 => self.switch_mode(Mode::Power, cx),
-            _ => cx.quit(),
+            _ => self.switch_mode(Mode::Power, cx),
         }
     }
 
@@ -943,6 +1126,14 @@ impl WindRun {
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers.clone();
+        self.caret_on = true;
+        self.blink_epoch = chats::now_millis();
+
+        if let Some(action) = self.hotkey_capture {
+            self.capture_hotkey(event, action);
+            cx.notify();
+            return;
+        }
 
         if let Some((field, buffer)) = self.edit.clone() {
             if key == "escape" {
@@ -989,9 +1180,15 @@ impl WindRun {
             return;
         }
 
+        if key == "escape" && modifiers.alt && self.mode == Mode::Essentials {
+            cx.quit();
+            return;
+        }
+
         if key == "escape" {
             match self.mode {
                 Mode::Launch | Mode::Essentials => platform::hide_window(),
+                Mode::Hotkeys => self.switch_mode(Mode::Settings, cx),
                 Mode::Ai if self.chat_from_list => self.switch_mode(Mode::Chats, cx),
                 Mode::Ai => self.switch_mode(Mode::Launch, cx),
                 Mode::PowerTimer => self.switch_mode(Mode::Power, cx),
@@ -1055,13 +1252,13 @@ impl WindRun {
             }
             Mode::Essentials => {
                 if key == "up" {
-                    self.menu_sel = step(self.menu_sel, -1, 7);
+                    self.menu_sel = step(self.menu_sel, -1, 6);
                     cx.notify();
                 } else if key == "down" {
-                    self.menu_sel = step(self.menu_sel, 1, 7);
+                    self.menu_sel = step(self.menu_sel, 1, 6);
                     cx.notify();
                 } else if let Some(index) = number_key(key) {
-                    if index < 7 {
+                    if index < 6 {
                         self.menu_sel = index;
                         self.activate_essentials(cx);
                     }
@@ -1106,10 +1303,10 @@ impl WindRun {
                     let _ = text;
                 }
                 if key == "up" {
-                    self.settings_sel = step(self.settings_sel, -1, 9);
+                    self.settings_sel = step(self.settings_sel, -1, 10);
                     cx.notify();
                 } else if key == "down" {
-                    self.settings_sel = step(self.settings_sel, 1, 9);
+                    self.settings_sel = step(self.settings_sel, 1, 10);
                     cx.notify();
                 } else if let Some(index) = number_key(key) {
                     if index < 9 {
@@ -1187,15 +1384,43 @@ impl WindRun {
             }
             Mode::Chats => {
                 if key == "up" {
-                    self.chats_sel = step(self.chats_sel, -1, self.chats.len());
+                    self.chats_sel = step(self.chats_sel, -1, self.chats_view.len());
                     cx.notify();
                 } else if key == "down" {
-                    self.chats_sel = step(self.chats_sel, 1, self.chats.len());
+                    self.chats_sel = step(self.chats_sel, 1, self.chats_view.len());
                     cx.notify();
                 } else if key == "enter" {
                     self.open_chat(cx);
                 } else if key == "delete" {
                     self.delete_selected_chat();
+                    cx.notify();
+                } else if self.edit_query(event, cx) {
+                    self.recompute_chats();
+                    cx.notify();
+                }
+            }
+            Mode::Hotkeys => {
+                let rows = config::HOTKEY_COUNT + 1;
+                if key == "up" {
+                    self.hotkey_sel = step(self.hotkey_sel, -1, rows);
+                    cx.notify();
+                } else if key == "down" {
+                    self.hotkey_sel = step(self.hotkey_sel, 1, rows);
+                    cx.notify();
+                } else if let Some(index) = number_key(key) {
+                    if index < rows {
+                        self.hotkey_sel = index;
+                        self.activate_hotkey_row(cx);
+                        cx.notify();
+                    }
+                } else if key == "enter" {
+                    self.activate_hotkey_row(cx);
+                    cx.notify();
+                } else if key == "delete" && self.hotkey_sel < config::HOTKEY_COUNT {
+                    self.config.hotkeys.reset(self.hotkey_sel);
+                    self.config.save();
+                    self.status = Some(self.tr(Key::StSaved).to_string());
+                    platform::set_hotkeys(&self.config.hotkeys, false);
                     cx.notify();
                 }
             }
@@ -1245,17 +1470,19 @@ impl WindRun {
                 Mode::Launch => self.search_line(p, self.tr(Key::SearchPlaceholder)).into_any_element(),
                 Mode::Install => self.search_line(p, self.tr(Key::SearchInstallPlaceholder)).into_any_element(),
                 Mode::Uninstall => self.search_line(p, self.tr(Key::SearchUninstallPlaceholder)).into_any_element(),
+                Mode::Chats => self.search_line(p, self.tr(Key::SearchChatsPlaceholder)).into_any_element(),
                 _ => div().into_any_element(),
             })
     }
 
     fn search_line(&self, p: &Palette, placeholder: &str) -> impl IntoElement {
-        let text = if self.query.is_empty() {
-            placeholder.to_string()
-        } else {
-            self.query.clone()
-        };
-        let color = if self.query.is_empty() { p.muted } else { p.text };
+        let empty = self.query.is_empty();
+        // Room for the text: window width minus the header padding, box
+        // border/padding, the ">" and the gaps (measured, plus a safety margin).
+        let max_px = self.mode.size().0 as f32 - 125.0;
+        let shown = fit_tail(if empty { placeholder } else { self.query.as_str() }, 20., max_px);
+        let color = if empty { p.muted } else { p.text };
+        let on = self.caret_on;
         // Windows 10: square box with an accent outline. Windows 11: rounded
         // box with a neutral outline and a thin accent line along the bottom.
         div()
@@ -1275,9 +1502,25 @@ impl WindRun {
                     .gap_3()
                     .w_full()
                     .px_3()
-                    .child(div().text_size(px(18.)).text_color(rgb(p.accent_text)).child(">"))
-                    .child(div().flex_1().text_size(px(20.)).text_color(rgb(color)).child(text))
-                    .child(div().w(px(2.)).h(px(20.)).bg(rgb(p.accent))),
+                    .child(div().flex_none().text_size(px(18.)).text_color(rgb(p.accent_text)).child(">"))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .items_center()
+                            .min_w(px(0.))
+                            .overflow_hidden()
+                            .when(empty, |this| this.child(caret(p, on, 22.)))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .whitespace_nowrap()
+                                    .text_size(px(20.))
+                                    .text_color(rgb(color))
+                                    .child(shown),
+                            )
+                            .when(!empty, |this| this.child(caret(p, on, 22.))),
+                    ),
             )
             .when(p.win11, |this| {
                 this.child(div().flex_none().h(px(2.)).mx_2().rounded(px(1.)).bg(rgb(p.accent)))
@@ -1296,6 +1539,8 @@ impl WindRun {
             Mode::PowerTimer => self.tr(Key::HintTimer),
             Mode::Ai => self.tr(Key::HintAi),
             Mode::Chats => self.tr(Key::HintChats),
+            Mode::Hotkeys if self.hotkey_capture.is_some() => self.tr(Key::HintHotkeyCapture),
+            Mode::Hotkeys => self.tr(Key::HintHotkeys),
         };
         let status = self
             .status
@@ -1461,11 +1706,10 @@ impl WindRun {
     /// Single-line text box at the bottom of a chat; typed text lives in `query`.
     fn chat_input(&self, p: &Palette) -> impl IntoElement {
         let empty = self.query.is_empty();
-        let text = if empty {
-            self.tr(Key::ReplyPlaceholder).to_string()
-        } else {
-            self.query.clone()
-        };
+        let placeholder = self.tr(Key::ReplyPlaceholder);
+        let max_px = self.mode.size().0 as f32 - 135.0;
+        let shown = fit_tail(if empty { placeholder } else { self.query.as_str() }, 15., max_px);
+        let on = self.caret_on;
         div()
             .flex()
             .flex_none()
@@ -1478,17 +1722,25 @@ impl WindRun {
             .border_1()
             .border_color(if p.win11 { rgb(p.border) } else { rgb(p.accent) })
             .bg(rgb(p.panel))
-            .child(div().text_size(px(16.)).text_color(rgb(p.accent_text)).child(">"))
+            .child(div().flex_none().text_size(px(16.)).text_color(rgb(p.accent_text)).child(">"))
             .child(
                 div()
+                    .flex()
                     .flex_1()
+                    .items_center()
                     .min_w(px(0.))
                     .overflow_hidden()
-                    .text_size(px(15.))
-                    .text_color(rgb(if empty { p.muted } else { p.text }))
-                    .child(text),
+                    .when(empty, |this| this.child(caret(p, on, 18.)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .text_size(px(15.))
+                            .text_color(rgb(if empty { p.muted } else { p.text }))
+                            .child(shown),
+                    )
+                    .when(!empty, |this| this.child(caret(p, on, 18.))),
             )
-            .child(div().w(px(2.)).h(px(18.)).bg(rgb(p.accent)))
     }
 
     /// The conversation: every message, a Copy button under each AI answer, and
@@ -1620,7 +1872,6 @@ impl WindRun {
                     Key::UninstallApps,
                     Key::Settings,
                     Key::Power,
-                    Key::Quit,
                 ];
                 let rows: Vec<(String, String)> = items
                     .iter()
@@ -1678,11 +1929,15 @@ impl WindRun {
                     self.tr(Key::ValSet).to_string()
                 };
                 let key_value = match &self.edit {
-                    Some((SettingsField::ApiKey, buffer)) => format!("{buffer}_"),
+                    Some((SettingsField::ApiKey, buffer)) => {
+                        format!("{}{}", fit_tail(buffer, 11., 290.), self.caret_char())
+                    }
                     _ => key,
                 };
                 let model_value = match &self.edit {
-                    Some((SettingsField::Model, buffer)) => format!("{buffer}_"),
+                    Some((SettingsField::Model, buffer)) => {
+                        format!("{}{}", fit_tail(buffer, 11., 290.), self.caret_char())
+                    }
                     _ => self.config.gemini.model.clone(),
                 };
                 let theme_value = if self.config.theme_style.is_some() {
@@ -1695,6 +1950,7 @@ impl WindRun {
                     (self.tr(Key::SetModel).to_string(), model_value),
                     (self.tr(Key::SetLanguage).to_string(), self.config.language.native_name().to_string()),
                     (self.tr(Key::SetThemeStyle).to_string(), theme_value),
+                    (self.tr(Key::SetHotkeys).to_string(), String::new()),
                     (
                         self.tr(Key::SetAutorun).to_string(),
                         if self.config.register_autorun { self.tr(Key::ValOn).to_string() } else { self.tr(Key::ValOff).to_string() },
@@ -1704,7 +1960,7 @@ impl WindRun {
                     (self.tr(Key::SetOpenData).to_string(), String::new()),
                     (self.tr(Key::Back).to_string(), String::new()),
                 ];
-                self.simple_list(p, &rows, self.settings_sel, 9, true).into_any_element()
+                self.simple_list(p, &rows, self.settings_sel, 10, true).into_any_element()
             }
             Mode::Power => {
                 let timer_detail = match self.active_timer {
@@ -1814,8 +2070,9 @@ impl WindRun {
                 }
                 let template = self.tr(Key::ChatMessages);
                 let rows: Vec<(String, String)> = self
-                    .chats
+                    .chats_view
                     .iter()
+                    .filter_map(|index| self.chats.get(*index))
                     .map(|chat| {
                         (
                             chat.title.clone(),
@@ -1828,6 +2085,34 @@ impl WindRun {
                     })
                     .collect();
                 self.simple_list(p, &rows, self.chats_sel, 8, false).into_any_element()
+            }
+            Mode::Hotkeys => {
+                let actions = [
+                    Key::LaunchApp,
+                    Key::TitleEssentials,
+                    Key::AiChats,
+                    Key::InstallApps,
+                    Key::UninstallApps,
+                    Key::Settings,
+                ];
+                let mut rows: Vec<(String, String)> = actions
+                    .iter()
+                    .enumerate()
+                    .map(|(index, key)| {
+                        let combo = self.config.hotkeys.get(index);
+                        let combo = if combo.is_empty() { "—" } else { combo };
+                        let detail = if self.hotkey_capture == Some(index) {
+                            self.tr(Key::ValPressKeys).to_string()
+                        } else if self.hotkey_failed.contains(&index) {
+                            format!("{combo}  ({})", self.tr(Key::ValInUse))
+                        } else {
+                            combo.to_string()
+                        };
+                        (self.tr(*key).to_string(), detail)
+                    })
+                    .collect();
+                rows.push((self.tr(Key::Back).to_string(), String::new()));
+                self.simple_list(p, &rows, self.hotkey_sel, 7, true).into_any_element()
             }
         }
     }

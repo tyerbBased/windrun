@@ -62,6 +62,7 @@ strings! {
     SearchPlaceholder => ["Search apps, folders or math...", "Шукайте програми, папки або вирази...", "Szukaj aplikacji, folderów lub działań..."],
     SearchInstallPlaceholder => ["Search apps to install...", "Пошук програм для встановлення...", "Szukaj aplikacji do zainstalowania..."],
     SearchUninstallPlaceholder => ["Search installed apps...", "Пошук встановлених програм...", "Szukaj zainstalowanych aplikacji..."],
+    SearchChatsPlaceholder => ["Search AI chats...", "Пошук чатів з ШІ...", "Szukaj czatów z AI..."],
     ReplyPlaceholder => ["Type a follow-up and press Enter...", "Напишіть продовження та натисніть Enter...", "Napisz kolejną wiadomość i naciśnij Enter..."],
 
     // Generic
@@ -77,6 +78,8 @@ strings! {
     ValSet => ["set", "задано", "ustawiony"],
     ValNotSet => ["not set", "не задано", "nie ustawiono"],
     ValAuto => ["auto", "авто", "auto"],
+    ValInUse => ["in use", "зайнято", "zajęte"],
+    ValPressKeys => ["Press keys...", "Натисніть клавіші...", "Naciśnij klawisze..."],
     ValEnter => ["Enter", "Enter", "Enter"],
 
     // Mode titles
@@ -89,6 +92,7 @@ strings! {
     TitlePowerTimer => ["Power timer", "Таймер живлення", "Minutnik zasilania"],
     TitleAi => ["AI chat", "Чат з ШІ", "Czat z AI"],
     TitleChats => ["AI chats", "Чати з ШІ", "Czaty z AI"],
+    TitleHotkeys => ["Hotkeys", "Гарячі клавіші", "Skróty klawiszowe"],
 
     // Essentials menu
     LaunchApp => ["Launch app", "Запуск програм", "Uruchom aplikację"],
@@ -97,7 +101,6 @@ strings! {
     UninstallApps => ["Uninstall", "Видалити програми", "Odinstaluj"],
     Settings => ["Settings", "Налаштування", "Ustawienia"],
     Power => ["Power", "Живлення", "Zasilanie"],
-    Quit => ["Quit WindRun", "Вийти з WindRun", "Zamknij WindRun"],
 
     // Footer hints
     HintLaunch => [
@@ -106,9 +109,9 @@ strings! {
         "↑↓ ruch   Enter otwórz   Tab menu   Shift+Enter AI   Esc zamknij"
     ],
     HintEssentials => [
-        "↑↓ move   1-7 select   Enter open   Esc close",
-        "↑↓ вибір   1-7 обрати   Enter відкрити   Esc закрити",
-        "↑↓ ruch   1-7 wybór   Enter otwórz   Esc zamknij"
+        "↑↓ move   1-6 select   Enter open   Alt+Esc quit   Esc close",
+        "↑↓ вибір   1-6 обрати   Enter відкрити   Alt+Esc вийти   Esc закрити",
+        "↑↓ ruch   1-6 wybór   Enter otwórz   Alt+Esc wyjdź   Esc zamknij"
     ],
     HintInstall => [
         "Type to search   ↑↓ move   Enter install/open   Esc back",
@@ -141,9 +144,19 @@ strings! {
         "←→ pole   ↑↓ zmień   Tab akcja   Enter start   Esc wstecz"
     ],
     HintChats => [
-        "↑↓ move   Enter open   Delete remove   Esc back",
-        "↑↓ вибір   Enter відкрити   Delete видалити   Esc назад",
-        "↑↓ ruch   Enter otwórz   Delete usuń   Esc wstecz"
+        "Type to search   ↑↓ move   Enter open   Delete remove   Esc back",
+        "Пишіть для пошуку   ↑↓ вибір   Enter відкрити   Delete видалити   Esc назад",
+        "Pisz, aby szukać   ↑↓ ruch   Enter otwórz   Delete usuń   Esc wstecz"
+    ],
+    HintHotkeys => [
+        "↑↓ move   1-6 change   Enter change   Delete reset   Esc back",
+        "↑↓ вибір   1-6 змінити   Enter змінити   Delete скинути   Esc назад",
+        "↑↓ ruch   1-6 zmień   Enter zmień   Delete resetuj   Esc wstecz"
+    ],
+    HintHotkeyCapture => [
+        "Press the new shortcut   Esc cancel",
+        "Натисніть нове сполучення   Esc скасувати",
+        "Naciśnij nowy skrót   Esc anuluj"
     ],
     HintAi => [
         "Enter send   Ctrl+C copy answer   Ctrl+Shift+C copy chat   Esc back",
@@ -163,6 +176,7 @@ strings! {
     SetModel => ["Gemini model", "Модель Gemini", "Model Gemini"],
     SetLanguage => ["Language", "Мова", "Język"],
     SetThemeStyle => ["Theme style", "Стиль теми", "Styl motywu"],
+    SetHotkeys => ["Hotkeys", "Гарячі клавіші", "Skróty klawiszowe"],
     SetAutorun => ["Start with Windows", "Запуск разом із Windows", "Uruchamiaj z systemem Windows"],
     SetReindex => ["Reindex apps", "Переіндексувати програми", "Zindeksuj aplikacje ponownie"],
     SetOpenConfig => ["Open config folder", "Відкрити теку конфігурації", "Otwórz folder konfiguracji"],
@@ -195,6 +209,8 @@ strings! {
 
     // Status messages
     StSaved => ["Saved", "Збережено", "Zapisano"],
+    StHotkeyInvalid => ["Use Ctrl/Alt/Win + a key", "Ctrl/Alt/Win + клавіша", "Ctrl/Alt/Win + klawisz"],
+    StHotkeyDup => ["Already used by another action", "Уже використовується іншою дією", "Już używany przez inną akcję"],
     StConfirm => ["Press Enter again to confirm", "Натисніть Enter ще раз для підтвердження", "Naciśnij Enter ponownie, aby potwierdzić"],
     StSetTime => ["Set a time first", "Спочатку задайте час", "Najpierw ustaw czas"],
     StTimerCancelled => ["Timer cancelled", "Таймер скасовано", "Minutnik anulowany"],

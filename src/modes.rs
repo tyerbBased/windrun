@@ -11,6 +11,7 @@ pub enum Mode {
     PowerTimer,
     Ai,
     Chats,
+    Hotkeys,
 }
 
 impl Mode {
@@ -25,6 +26,7 @@ impl Mode {
             Mode::PowerTimer => 6,
             Mode::Ai => 7,
             Mode::Chats => 8,
+            Mode::Hotkeys => 9,
         }
     }
 
@@ -39,6 +41,7 @@ impl Mode {
             6 => Mode::PowerTimer,
             7 => Mode::Ai,
             8 => Mode::Chats,
+            9 => Mode::Hotkeys,
             _ => return None,
         })
     }
@@ -47,14 +50,15 @@ impl Mode {
     pub fn size(self) -> (i32, i32) {
         match self {
             Mode::Launch => (720, 480),
-            Mode::Essentials => (420, 414),
+            Mode::Essentials => (480, 368),
             Mode::Install => (760, 488),
             Mode::Uninstall => (760, 463),
-            Mode::Settings => (620, 500),
+            Mode::Settings => (620, 546),
             Mode::Power => (440, 400),
             Mode::PowerTimer => (500, 330),
             Mode::Ai => (760, 560),
             Mode::Chats => (760, 488),
+            Mode::Hotkeys => (620, 400),
         }
     }
 
@@ -69,6 +73,7 @@ impl Mode {
             Mode::PowerTimer => Key::TitlePowerTimer,
             Mode::Ai => Key::TitleAi,
             Mode::Chats => Key::TitleChats,
+            Mode::Hotkeys => Key::TitleHotkeys,
         };
         i18n::t(lang, key)
     }

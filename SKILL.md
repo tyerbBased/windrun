@@ -38,6 +38,7 @@ Always request `CLAUDE.md`. Then:
 | --- | --- |
 | Launch search, results, recents, math row, split row, footer | `src/ui.rs`, `src/matcher.rs`, `src/math.rs` |
 | Keyboard behavior, arrow wrap, number keys, Esc/Tab | `src/ui.rs`, `src/modes.rs` |
+| Global shortcuts / Hotkeys screen | `src/platform.rs`, `src/ui.rs`, `src/config.rs`, `src/i18n.rs`, `src/modes.rs` |
 | New screen/mode or resize | `src/modes.rs`, `src/ui.rs`, `src/platform.rs` |
 | Window show/hide, hotkeys, focus, frame, blur, centering | `src/platform.rs`, `src/main.rs`, `src/modes.rs` |
 | App launching, split-screen tiling, winget, power, autorun | `src/platform.rs`, `src/ui.rs` |
@@ -104,16 +105,18 @@ Touch points:
 
 - The item array in `WindRun::body` for that mode.
 - The selection count in `WindRun::on_key` (`step(..., N)`).
-- The number-key bounds (`if index < N`). Only Essentials, Settings and Power have
-  number keys; Install and Uninstall are search lists and do not.
+- The number-key bounds (`if index < N`). Only Essentials, Settings, Hotkeys and
+  Power have number keys; Install, Uninstall and Chats are search lists and do not.
 - The activation function (`activate_essentials`, `activate_setting`,
   `activate_power_selection`, or the mode’s `*_selected` function).
 - The footer hint in `WindRun::footer`.
 - The mode size if the list no longer fits (usually `simple_list` scrolls, but
   check the window height).
 
-Menu counts today: Essentials 7, Settings 9, Power 7, PowerTimer 3 fields. The
-Chats list is a search-less list (no number keys).
+Menu counts today: Essentials 6 (no Quit row; Alt+Esc quits), Settings 10
+(number keys 1–9 only), Hotkeys 7 (6 actions + Back), Power 7, PowerTimer 3
+fields. The Chats list is a search list (`chats_view`, `recompute_chats`) with no
+number keys.
 
 Every visible string needs a `Key` row in `i18n.rs` with English, Ukrainian and
 Polish text; use `self.tr(Key::…)` in `ui.rs`, never a literal.
@@ -132,7 +135,7 @@ Touch points:
 Keep `Mode::index` and `from_index` in sync. Do not reorder existing indices unless
 you update both functions.
 
-### Change a searchable list (Install / Uninstall)
+### Change a searchable list (Install / Uninstall / Chats)
 
 - State: `install` / `packages` hold the data; `install_view` / `uninstall_view`
   hold filtered indices; `install_sel` / `uninstall_sel` index the *view*.
@@ -141,7 +144,11 @@ you update both functions.
 - Key handling: up/down use `step(..., view.len())`, Enter activates, everything
   else goes through `edit_query(event, cx)`, which returns true when the query
   changed. Do not add number keys here: digits belong to the search text.
+- Chats works the same way with `chats_view` / `recompute_chats`; its "target"
+  is all message text joined, so a query also finds words inside a chat.
 - Ranking lives in `rank_items` (name score first, then id/URL substring).
+- Every text box must clip long input: use `fit_tail(text, size_px, max_px)` and a
+  `caret(...)`; never render raw `self.query` in a box.
 - Visible rows are the `visible` argument of `simple_list`; if the window height
   or header changes, recheck that the last row is not clipped.
 - Header search line: `WindRun::header` matches on the mode and passes the
@@ -225,10 +232,15 @@ Settings edit fields already support Ctrl+V, Backspace, Enter to save, Esc to ca
 
 ### Add or change a keyboard shortcut
 
-- Global hotkeys: `src/platform.rs::start_hotkeys` and `RegisterHotKey`.
+- Global hotkeys: configurable, six of them (`config::Hotkeys`,
+  `config::HOTKEY_DEFAULTS`). Registration lives on the hotkey thread in
+  `platform::register_hotkeys`; change bindings only through
+  `platform::set_hotkeys(&hotkeys, paused)`. To add a seventh shortcut extend
+  `HOTKEY_COUNT`, `Hotkeys::get/set`, `hotkey_mode`, the Hotkeys rows in
+  `WindRun::body` and the i18n labels.
 - In-window keys: `src/ui.rs::on_key`.
-- Preserve: Esc back/close, Tab Launch↔Essentials, arrows wrap, 1–9 activate
-  in Essentials/Settings/Power only (Install/Uninstall type to search), right
+- Preserve: Esc back/close, Alt+Esc quits from Essentials, Tab Launch↔Essentials,
+  arrows wrap, 1–9 activate in Essentials/Settings/Hotkeys/Power only (Install/Uninstall type to search), right
   Shift+Enter for Gemini, Enter activate.
 - Check `modifiers.control`, `modifiers.alt`, `modifiers.platform`, and
   `modifiers.shift` before treating a character as text.

@@ -99,7 +99,7 @@ mod tests {
         assert!(score("calc", "Calculator") > score("calc", "Windows Calculator"));
         assert_eq!(score("paint", "Paint"), 1000);
         assert!(score("vsc", "Visual Studio Code") > 0);
-        assert!(score("nop", "Notepad") > 0);
+        assert!(score("noz", "Notepad") > 0);
         assert_eq!(score("zzz", "Notepad"), 0);
     }
 }

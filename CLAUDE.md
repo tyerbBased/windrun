@@ -68,9 +68,25 @@ not a greenfield prototype. Prefer small, surgical changes over rewrites.
 
 ### Window lifecycle (`src/platform.rs`)
 
-- Hotkeys are registered on a background thread with a Win32 message loop:
-  - `Win+Alt+Space` → `Mode::Launch`
-  - `Alt+Space` → `Mode::Essentials`
+- Six global hotkeys are registered on a background thread with a Win32 message
+  loop. Defaults (all changeable in Settings > Hotkeys, stored in
+  `config.json` > `hotkeys`):
+  - `Win+Alt+Space` → `Mode::Launch`, `Alt+Space` → `Mode::Essentials`
+    (these two toggle: pressing them while the window is open hides it)
+  - `Alt+X` → `Mode::Chats`, `Alt+I` → `Mode::Install`, `Alt+U` →
+    `Mode::Uninstall`, `Alt+S` → `Mode::Settings` (when the window is open on
+    another screen they switch to theirs, on the same screen they hide it; the
+    UI reports its mode through `platform::set_current_mode`)
+  - Registration is owned by the hotkey thread. Changes go through
+    `platform::set_hotkeys(&hotkeys, paused)`, which stores the parsed
+    bindings and posts `WM_HOTKEYS_CHANGED` to that thread. Failed
+    registrations (another program owns the combination) come back through
+    `take_hotkey_failures` and show as "(in use)" in the Hotkeys screen.
+  - While a new shortcut is being captured the hotkeys are paused, so the
+    pressed combination reaches the window; they are restored on Esc, on a
+    mode change and when the window hides.
+  - A shortcut needs Ctrl, Alt or Win plus a letter, digit, F1–F12, Space or a
+    navigation key; an empty or invalid text in `config.json` turns it off.
 - A hotkey does **not** show the window directly. It stores `PENDING_MODE` and
   `PENDING_SHOW` atomics. The UI polls them every 15 ms.
 - The UI switches mode, applies the size, marks `pending_show`, renders once, and
@@ -113,14 +129,15 @@ comment calls them logical pixels, but the Win32 path uses them as-is).
 | Mode | Size | Purpose |
 | --- | --- | --- |
 | `Launch` | 720x480 | Search, recents, math, split launch |
-| `Essentials` | 420x414 | Seven-item essentials menu |
+| `Essentials` | 480x368 | Six-item essentials menu (Alt+Esc quits WindRun) |
 | `Install` | 760x488 | Searchable winget/URL catalog from `config.json` |
 | `Uninstall` | 760x463 | Searchable list of installed winget packages |
-| `Settings` | 620x500 | Gemini key/model, language, theme style, autorun, reindex, folders (9 rows) |
+| `Settings` | 620x546 | Gemini key/model, language, theme style, hotkeys, autorun, reindex, folders (10 rows; number keys 1–9) |
 | `Power` | 440x400 | Lock/sleep/sign out/restart/shutdown/timer |
 | `PowerTimer` | 500x330 | HH:MM:SS restart/shutdown timer |
 | `Ai` | 760x560 | One AI conversation: messages, Copy buttons, reply box |
-| `Chats` | 760x488 | List of saved AI chats (opened from Essentials) |
+| `Chats` | 760x488 | Searchable list of saved AI chats (Essentials or Alt+X) |
+| `Hotkeys` | 620x400 | Six shortcut rows + Back; Enter captures a new shortcut (opened from Settings) |
 
 Adding a mode requires edits in **all** of these places:
 `Mode` enum, `Mode::index`, `Mode::from_index`, `Mode::size`, `Mode::title`,
@@ -158,7 +175,11 @@ Search for these names rather than relying on line numbers:
 - `ask_ai` — RightShift+Enter in Launch: starts a **new** chat and opens `Mode::Ai`.
 - `send_message` — sends the whole conversation (new chat or follow-up) on a worker thread.
 - `credentials` — key/model per `Provider`; the place to wire new providers.
-- `open_chat` / `delete_selected_chat` — Chats list actions.
+- `open_chat` / `delete_selected_chat` — Chats list actions (index into `chats_view`).
+- `recompute_chats` — rebuild `chats_view` from `query` (title first, then message text).
+- `activate_hotkey_row` / `capture_hotkey` — Hotkeys screen: start capturing, store a shortcut.
+- `caret` / `fit_tail` / `glyph_em` / `has_text_input` — blinking caret and keeping the end of
+  long input text inside the box (estimated width, ellipsis at the start).
 - `copy_message` / `copy_last_answer` / `copy_chat` / `copy_text` — clipboard helpers.
 - `ai_body` / `chat_input` — conversation view and reply box.
 - `tr` / `timer_in` — localized string lookup for the current language.
@@ -184,6 +205,8 @@ Search for these names rather than relying on line numbers:
 
 - `init` — HWND capture, frame removal, hotkeys, focus watcher.
 - `toggle` / `take_pending_mode` / `take_pending_show` — hotkey handoff.
+- `set_hotkeys` / `parse_hotkey` / `hotkey_from_keystroke` / `hotkey_mode` /
+  `take_hotkey_failures` / `set_current_mode` — configurable global shortcuts.
 - `apply_mode_size` / `show_centered` / `show_if_hidden` / `hide_window`.
 - `launch` / `launch_pair` / `tile` — app launch and split screen.
 - `recently_installed_names` — native uninstall-registry scan.
@@ -232,11 +255,18 @@ score and name. The Launch screen shows 8 results.
 - **Recents** are non-folder targets only, matched case-insensitively, stored newest
   first, capped at 12, displayed at 8.
 - **Apps before folders** in every search result list.
-- **Arrow navigation wraps** in Essentials, Install, Uninstall, Settings, Power,
-  PowerTimer fields, and Launch results. Use `step(current, delta, count)`.
+- **Arrow navigation wraps** in Essentials, Install, Uninstall, Chats, Settings,
+  Hotkeys, Power, PowerTimer fields, and Launch results. Use `step(current, delta, count)`.
 - **Number keys `1`–`9`** jump to and activate that row in Essentials, Settings,
-  and Power only. Rows display their number. Essentials has 7 rows (Launch app, AI chats, Install, Uninstall, Settings, Power, Quit). Install and
-  Uninstall have no number keys: digits are typed into their search line.
+  Hotkeys and Power only. Rows display their number. Essentials has 6 rows (Launch
+  app, AI chats, Install, Uninstall, Settings, Power); there is no Quit row:
+  **Alt+Esc in Essentials quits WindRun**. Settings has 10 rows (the last, Back,
+  has no number key). Install, Uninstall and Chats have no number keys: digits
+  are typed into their search line.
+- **Text boxes** (Launch/Install/Uninstall/Chats search, the AI reply box and
+  Settings edit fields) show a blinking caret (530 ms; solid while typing).
+  Text longer than the box keeps its end visible with a leading `…`. Never
+  render a text box without `fit_tail`.
 - **Math** supports `+ - * / ^`, parentheses, unary `+/-`, postfix `%`, decimals
   with `.` or `,`. `Enter` copies the result and hides the window.
 - **Split screen** only works for `a+b` where both are alphabetic and both match
@@ -255,8 +285,8 @@ score and name. The Launch screen shows 8 results.
     back in the text box; the error is shown in the conversation. A new chat whose
     first request fails is discarded.
   - Chats are saved to `chats.json` after every successful answer, newest first
-    (max 200). Essentials > AI chats (`Mode::Chats`) lists them: Enter opens,
-    Delete removes. Esc in `Mode::Ai` goes back to the list if the chat was opened
+    (max 200). Essentials > AI chats or Alt+X (`Mode::Chats`) lists them with a
+    search line (matches titles and message text): Enter opens, Delete removes. Esc in `Mode::Ai` goes back to the list if the chat was opened
     from it, otherwise to Launch.
   - Only Gemini is implemented. `Config.provider` and `Chat.provider` already
     exist; other providers return "not available yet" from `ai::ask`.
@@ -306,6 +336,8 @@ score and name. The Launch screen shows 8 results.
   "gemini": { "api_key": "", "model": "gemini-flash-latest" },
   "language": "en",
   "theme_style": "windows11",
+  "hotkeys": { "launch": "Win+Alt+Space", "essentials": "Alt+Space", "chats": "Alt+X",
+               "install": "Alt+I", "uninstall": "Alt+U", "settings": "Alt+S" },
   "provider": "gemini",
   "register_autorun": true,
   "recent": [],
@@ -318,7 +350,8 @@ score and name. The Launch screen shows 8 results.
 
 Each `apps` entry needs either `winget` or `url`. `note` is optional.
 `language` is `en`, `uk` or `pl`. `theme_style` is `windows10` or `windows11`;
-omit it for the automatic choice. `provider` is `gemini` (`openrouter`, `deepseek`,
+omit it for the automatic choice. `hotkeys` entries are `[Win+][Ctrl+][Alt+][Shift+]Key`
+(missing entries use the defaults, `""` turns one off). `provider` is `gemini` (`openrouter`, `deepseek`,
 `openai` are reserved and not implemented).
 
 ## Indexing details
@@ -370,6 +403,12 @@ old timestamp). Refresh the timestamps and rebuild:
 ## Known rough edges / accepted limitations
 
 - Moving the window by dragging is laggy; the user explicitly accepted this.
+- Alt+I, Alt+U, Alt+S and Alt+X are global: while WindRun runs, other programs
+  do not receive those combinations (change them in Settings > Hotkeys).
+- Alt+Esc is also a Windows window-switch shortcut; it quits WindRun only if
+  Windows delivers it to the window.
+- Input text width is estimated per character (`glyph_em`), not measured; very
+  unusual text may leave extra space at the left of the box.
 - The Windows 11 look has no rounded window corners (the frame is stripped and
   the HWND is rectangular); only inner controls are rounded.
 - DPI scaling is not specially handled; mode sizes are physical pixels.

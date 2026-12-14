@@ -8,21 +8,23 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU8, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use windows::core::{BOOL, PCWSTR};
 use windows::Win32::Foundation::{
     GetLastError, ERROR_ALREADY_EXISTS, ERROR_NO_MORE_ITEMS, HWND, LPARAM, POINT, RECT,
-    WIN32_ERROR,
+    WIN32_ERROR, WPARAM,
 };
 use windows::Win32::System::Registry::{
     RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, RegQueryValueExW, HKEY,
     HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, REG_EXPAND_SZ, REG_SAM_FLAGS,
     REG_SZ, REG_VALUE_TYPE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
 };
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{CreateMutexW, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, RegisterHotKey, MOD_ALT, MOD_WIN, VK_RSHIFT, VK_SPACE,
+    GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL,
+    MOD_SHIFT, MOD_WIN, VK_RSHIFT,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::Graphics::Gdi::{
@@ -30,10 +32,11 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowRect,
-    GetWindowTextLengthW, IsWindowVisible, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+    GetWindowTextLengthW, IsWindowVisible, PostThreadMessageW, SetForegroundWindow, SetWindowLongPtrW,
+    SetWindowPos,
     ShowWindow, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, MSG, SET_WINDOW_POS_FLAGS, SWP_FRAMECHANGED,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE,
-    SW_SHOWNORMAL, WM_HOTKEY, WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+    SW_SHOWNORMAL, WM_APP, WM_HOTKEY, WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
     WS_SYSMENU, WS_THICKFRAME, WS_EX_TOOLWINDOW,
 };
 
@@ -44,6 +47,20 @@ const PENDING_NONE: u8 = 255;
 static HWND_RAW: AtomicIsize = AtomicIsize::new(0);
 static PENDING_MODE: AtomicU8 = AtomicU8::new(PENDING_NONE);
 static PENDING_SHOW: AtomicBool = AtomicBool::new(false);
+/// Mode the UI is showing; lets mode shortcuts switch screens instead of hiding.
+static CURRENT_MODE: AtomicU8 = AtomicU8::new(0);
+
+const HOTKEY_COUNT: usize = config::HOTKEY_COUNT;
+/// Posted to the hotkey thread to (re)register every shortcut.
+const WM_HOTKEYS_CHANGED: u32 = WM_APP + 1;
+
+/// (modifier bits, virtual key) of each configurable shortcut; `None` = off.
+type Binding = Option<(u32, u32)>;
+static HOTKEY_BINDINGS: Mutex<[Binding; HOTKEY_COUNT]> = Mutex::new([None; HOTKEY_COUNT]);
+static HOTKEYS_PAUSED: AtomicBool = AtomicBool::new(false);
+static HOTKEY_THREAD: AtomicU32 = AtomicU32::new(0);
+/// Shortcuts that could not be registered in the last pass (taken by the UI).
+static HOTKEY_FAILED: Mutex<Option<Vec<usize>>> = Mutex::new(None);
 
 pub fn log(message: &str) {
     let dir = config::local_dir();
@@ -115,26 +132,206 @@ fn hwnd() -> HWND {
     HWND(HWND_RAW.load(Ordering::SeqCst) as *mut core::ffi::c_void)
 }
 
+/// Which screen shortcut `index` opens: Launch, Essentials, AI chats, Install,
+/// Uninstall, Settings (same order as `config::HOTKEY_DEFAULTS`).
+pub fn hotkey_mode(index: usize) -> Mode {
+    match index {
+        0 => Mode::Launch,
+        1 => Mode::Essentials,
+        2 => Mode::Chats,
+        3 => Mode::Install,
+        4 => Mode::Uninstall,
+        _ => Mode::Settings,
+    }
+}
+
+pub fn set_current_mode(mode: Mode) {
+    CURRENT_MODE.store(mode.index(), Ordering::SeqCst);
+}
+
+fn vk_from_name(name: &str) -> Option<u32> {
+    let upper = name.to_ascii_uppercase();
+    if upper.len() == 1 {
+        let byte = upper.as_bytes()[0];
+        return (byte.is_ascii_uppercase() || byte.is_ascii_digit()).then_some(byte as u32);
+    }
+    if let Some(number) = upper.strip_prefix('F').and_then(|n| n.parse::<u32>().ok()) {
+        if (1..=12).contains(&number) {
+            return Some(0x70 + number - 1);
+        }
+    }
+    match upper.as_str() {
+        "SPACE" => Some(0x20),
+        "ENTER" => Some(0x0D),
+        "TAB" => Some(0x09),
+        "HOME" => Some(0x24),
+        "END" => Some(0x23),
+        "PAGEUP" => Some(0x21),
+        "PAGEDOWN" => Some(0x22),
+        "INSERT" => Some(0x2D),
+        "DELETE" => Some(0x2E),
+        "UP" => Some(0x26),
+        "DOWN" => Some(0x28),
+        "LEFT" => Some(0x25),
+        "RIGHT" => Some(0x27),
+        _ => None,
+    }
+}
+
+/// "Win+Alt+Space" -> (modifier bits, virtual key). At least one of
+/// Win/Ctrl/Alt is required so a shortcut can never swallow plain typing.
+pub fn parse_hotkey(text: &str) -> Option<(u32, u32)> {
+    let mut modifiers = 0u32;
+    let mut key = None;
+    for part in text.split('+') {
+        let part = part.trim();
+        if part.is_empty() {
+            return None;
+        }
+        match part.to_ascii_lowercase().as_str() {
+            "win" | "windows" => modifiers |= MOD_WIN.0,
+            "ctrl" | "control" => modifiers |= MOD_CONTROL.0,
+            "alt" => modifiers |= MOD_ALT.0,
+            "shift" => modifiers |= MOD_SHIFT.0,
+            _ => {
+                if key.is_some() {
+                    return None;
+                }
+                key = Some(vk_from_name(part)?);
+            }
+        }
+    }
+    let key = key?;
+    (modifiers & (MOD_WIN.0 | MOD_CONTROL.0 | MOD_ALT.0) != 0).then_some((modifiers, key))
+}
+
+/// Turn a pressed key combination (GPUI key name + modifiers) into the text
+/// stored in `config.json`, e.g. "Alt+X". `None` when the combination is not
+/// allowed (no Ctrl/Alt/Win, or a key that cannot be registered).
+pub fn hotkey_from_keystroke(control: bool, alt: bool, shift: bool, win: bool, key: &str) -> Option<String> {
+    if !(control || alt || win) {
+        return None;
+    }
+    let lower = key.to_ascii_lowercase();
+    vk_from_name(&lower)?;
+    let name: String = match lower.as_str() {
+        "space" => "Space".into(),
+        "enter" => "Enter".into(),
+        "tab" => "Tab".into(),
+        "home" => "Home".into(),
+        "end" => "End".into(),
+        "pageup" => "PageUp".into(),
+        "pagedown" => "PageDown".into(),
+        "insert" => "Insert".into(),
+        "delete" => "Delete".into(),
+        "up" => "Up".into(),
+        "down" => "Down".into(),
+        "left" => "Left".into(),
+        "right" => "Right".into(),
+        other => other.to_ascii_uppercase(),
+    };
+    let mut text = String::new();
+    if win {
+        text.push_str("Win+");
+    }
+    if control {
+        text.push_str("Ctrl+");
+    }
+    if alt {
+        text.push_str("Alt+");
+    }
+    if shift {
+        text.push_str("Shift+");
+    }
+    text.push_str(&name);
+    Some(text)
+}
+
+/// Store the shortcuts and ask the hotkey thread to register them (Win32
+/// shortcuts belong to the thread that registered them). While `paused` is
+/// true nothing is registered, so a combination can be captured in the
+/// Hotkeys screen without triggering the old action.
+pub fn set_hotkeys(hotkeys: &config::Hotkeys, paused: bool) {
+    if let Ok(mut bindings) = HOTKEY_BINDINGS.lock() {
+        for (index, slot) in bindings.iter_mut().enumerate() {
+            *slot = parse_hotkey(hotkeys.get(index));
+        }
+    }
+    HOTKEYS_PAUSED.store(paused, Ordering::SeqCst);
+    let thread = HOTKEY_THREAD.load(Ordering::SeqCst);
+    if thread != 0 {
+        unsafe {
+            let _ = PostThreadMessageW(thread, WM_HOTKEYS_CHANGED, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+/// Shortcuts that failed to register in the latest pass (usually because
+/// another program owns them). Returns `Some` once per pass.
+pub fn take_hotkey_failures() -> Option<Vec<usize>> {
+    HOTKEY_FAILED.lock().ok().and_then(|mut report| report.take())
+}
+
+/// Runs on the hotkey thread only.
+fn register_hotkeys() {
+    let bindings = match HOTKEY_BINDINGS.lock() {
+        Ok(guard) => *guard,
+        Err(poisoned) => *poisoned.into_inner(),
+    };
+    let paused = HOTKEYS_PAUSED.load(Ordering::SeqCst);
+    let mut failed = Vec::new();
+    for (index, binding) in bindings.iter().enumerate() {
+        let id = index as i32 + 1;
+        unsafe {
+            let _ = UnregisterHotKey(None, id);
+        }
+        if paused {
+            continue;
+        }
+        let Some((modifiers, key)) = binding else { continue };
+        let result = unsafe { RegisterHotKey(None, id, HOT_KEY_MODIFIERS(*modifiers), *key) };
+        if result.is_err() {
+            failed.push(index);
+        }
+    }
+    log(&format!("hotkeys registered: paused={paused} failed={failed:?}"));
+    if let Ok(mut report) = HOTKEY_FAILED.lock() {
+        *report = Some(failed);
+    }
+}
+
 fn start_hotkeys() {
+    set_hotkeys(&config::load().hotkeys, false);
     std::thread::spawn(|| unsafe {
-        let launch = RegisterHotKey(None, 1, MOD_WIN | MOD_ALT, VK_SPACE.0 as u32);
-        let essentials = RegisterHotKey(None, 2, MOD_ALT, VK_SPACE.0 as u32);
-        log(&format!(
-            "hotkeys: launch={:?} essentials={:?}",
-            launch.is_ok(),
-            essentials.is_ok()
-        ));
+        HOTKEY_THREAD.store(GetCurrentThreadId(), Ordering::SeqCst);
+        register_hotkeys();
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
             if message.message == WM_HOTKEY {
-                match message.wParam.0 {
-                    1 => toggle(Mode::Launch),
-                    2 => toggle(Mode::Essentials),
-                    _ => {}
+                let id = message.wParam.0;
+                if (1..=HOTKEY_COUNT).contains(&id) {
+                    hotkey_pressed(id - 1);
                 }
+            } else if message.message == WM_HOTKEYS_CHANGED {
+                register_hotkeys();
             }
         }
     });
+}
+
+/// Launch (0) and Essentials (1) toggle the window. The other shortcuts open
+/// their screen; while the window is already open on another screen they
+/// switch to it, and on the same screen they hide it.
+fn hotkey_pressed(index: usize) {
+    let mode = hotkey_mode(index);
+    if index >= 2 && HWND_RAW.load(Ordering::SeqCst) != 0 {
+        let open = unsafe { IsWindowVisible(hwnd()).as_bool() && GetForegroundWindow() == hwnd() };
+        if open && CURRENT_MODE.load(Ordering::SeqCst) != mode.index() {
+            PENDING_MODE.store(mode.index(), Ordering::SeqCst);
+            return;
+        }
+    }
+    toggle(mode);
 }
 
 fn start_focus_watcher() {

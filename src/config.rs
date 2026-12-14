@@ -24,6 +24,70 @@ pub struct Config {
     /// look on Windows 11, Windows 10 look on everything older).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme_style: Option<ThemeStyle>,
+    /// Global shortcuts, written like "Alt+X". An empty or invalid text turns
+    /// that shortcut off.
+    #[serde(default)]
+    pub hotkeys: Hotkeys,
+}
+
+/// Number of configurable global shortcuts.
+pub const HOTKEY_COUNT: usize = 6;
+
+/// Defaults, in the order used everywhere: Launch, Essentials, AI chats,
+/// Install, Uninstall, Settings.
+pub const HOTKEY_DEFAULTS: [&str; HOTKEY_COUNT] =
+    ["Win+Alt+Space", "Alt+Space", "Alt+X", "Alt+I", "Alt+U", "Alt+S"];
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Hotkeys {
+    pub launch: String,
+    pub essentials: String,
+    pub chats: String,
+    pub install: String,
+    pub uninstall: String,
+    pub settings: String,
+}
+
+impl Default for Hotkeys {
+    fn default() -> Self {
+        Self {
+            launch: HOTKEY_DEFAULTS[0].to_string(),
+            essentials: HOTKEY_DEFAULTS[1].to_string(),
+            chats: HOTKEY_DEFAULTS[2].to_string(),
+            install: HOTKEY_DEFAULTS[3].to_string(),
+            uninstall: HOTKEY_DEFAULTS[4].to_string(),
+            settings: HOTKEY_DEFAULTS[5].to_string(),
+        }
+    }
+}
+
+impl Hotkeys {
+    pub fn get(&self, index: usize) -> &str {
+        match index {
+            0 => &self.launch,
+            1 => &self.essentials,
+            2 => &self.chats,
+            3 => &self.install,
+            4 => &self.uninstall,
+            _ => &self.settings,
+        }
+    }
+
+    pub fn set(&mut self, index: usize, value: String) {
+        match index {
+            0 => self.launch = value,
+            1 => self.essentials = value,
+            2 => self.chats = value,
+            3 => self.install = value,
+            4 => self.uninstall = value,
+            _ => self.settings = value,
+        }
+    }
+
+    pub fn reset(&mut self, index: usize) {
+        self.set(index, HOTKEY_DEFAULTS[index.min(HOTKEY_COUNT - 1)].to_string());
+    }
 }
 
 /// Which Windows design language the UI imitates. Light/dark always follows
@@ -80,6 +144,7 @@ impl Default for Config {
             language: Lang::default(),
             provider: Provider::default(),
             theme_style: None,
+            hotkeys: Hotkeys::default(),
         }
     }
 }
