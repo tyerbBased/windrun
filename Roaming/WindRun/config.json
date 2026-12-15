@@ -88,6 +88,12 @@
       "url": null,
       "note": null
     },
+	{
+      "name": "Discord",
+      "winget": "Discord.Discord",
+      "url": null,
+      "note": null
+    },
     {
       "name": "Epic Games Launcher",
       "winget": "EpicGames.EpicGamesLauncher",
