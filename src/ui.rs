@@ -16,6 +16,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub enum UiEvent {
     Index(Vec<AppEntry>),
+    /// Indices of recently installed apps, resolved off the startup path.
+    Installed(Vec<usize>),
     WingetList(Vec<platform::WingetPackage>),
     /// (chat id, provider answer or error text)
     AiDone(u64, Result<String, String>),
@@ -246,6 +248,12 @@ pub struct WindRun {
     icons: HashMap<String, Option<Arc<Image>>>,
     icon_pending: HashSet<String>,
     icon_tx: Sender<AppEntry>,
+    /// Autostart boot: the registry installed-apps scan, icon warmup and a
+    /// needed index rebuild are deferred until the window is first shown,
+    /// so an autostarted hidden process does almost no work.
+    deferred_installed: bool,
+    deferred_icons: bool,
+    deferred_index: bool,
 }
 
 impl WindRun {
@@ -255,8 +263,26 @@ impl WindRun {
         config: config::Config,
         theme: platform::Theme,
         tx: Sender<UiEvent>,
+        autostart: bool,
+        index_deferred: bool,
     ) -> Self {
-        let installed = resolve_installed(&entries, &platform::recently_installed_names());
+        // On an autostart boot the installed-apps registry scan is deferred
+        // to the first show; a manual launch still resolves it now.
+        let installed = if autostart {
+            Vec::new()
+        } else {
+            resolve_installed(&entries, &platform::recently_installed_names())
+        };
+        // A missing/invalid index cache means a rebuild (which spawns
+        // PowerShell). Run it right away on a manual launch, but on an
+        // autostart boot defer it to the first show as well.
+        if index_deferred && !autostart {
+            let rebuild_tx = tx.clone();
+            std::thread::spawn(move || {
+                let entries = crate::index::rebuild();
+                let _ = rebuild_tx.send(UiEvent::Index(entries));
+            });
+        }
         // Icons are fetched on one worker thread so the UI never waits on the shell.
         let (icon_tx, icon_rx) = std::sync::mpsc::channel::<AppEntry>();
         let icon_events = tx.clone();
@@ -313,6 +339,9 @@ impl WindRun {
             icons: HashMap::new(),
             icon_pending: HashSet::new(),
             icon_tx,
+            deferred_installed: autostart,
+            deferred_icons: autostart,
+            deferred_index: index_deferred && autostart,
         };
         app.install = app.config.apps.clone();
         app.recompute_install();
@@ -364,17 +393,70 @@ impl WindRun {
 
     pub fn start_events(&self, cx: &mut Context<Self>, rx: Receiver<UiEvent>) {
         cx.spawn(async move |this, cx| {
+            let mut wait = Duration::from_millis(15);
+            let mut hidden_polls = 0u32;
             loop {
-                cx.background_executor().timer(Duration::from_millis(15)).await;
+                cx.background_executor().timer(wait).await;
+                // Cheap pre-checks first (atomics, channel drain): the UI
+                // closure below only runs when something actually changed,
+                // the window is visible (caret blink / countdown need it),
+                // or a deferred startup task has to be kicked off. While
+                // hidden and idle the interval relaxes to 50 ms, so a
+                // hidden autostarted process no longer wakes the UI thread
+                // 66 times a second; a hotkey press is still picked up
+                // within one relaxed interval.
+                let visible = platform::is_window_visible();
                 let pending = platform::take_pending_mode();
                 let show = platform::take_pending_show();
                 let events: Vec<UiEvent> = rx.try_iter().collect();
-                let updated = this.update(cx, |this, cx| {
+                let quit = platform::take_quit_request();
+                hidden_polls = hidden_polls.wrapping_add(1);
+                let failures = if visible || hidden_polls % 10 == 0 {
+                    platform::take_hotkey_failures()
+                } else {
+                    None
+                };
+                let first_show = pending.is_some() || show;
+                let has_work = first_show || quit || failures.is_some() || !events.is_empty();
+                if !visible && !has_work {
+                    wait = Duration::from_millis(50);
+                    continue;
+                }
+                wait = Duration::from_millis(15);
+                let updated = this.update(cx, move |this, cx| {
                     let mut dirty = false;
                     if let Some(mode) = pending {
                         this.refresh_theme();
                         this.switch_mode(mode, cx);
                         dirty = true;
+                    }
+                    if first_show {
+                        // Autostart boot: do the deferred startup work now
+                        // that the window is actually being shown.
+                        if this.deferred_installed {
+                            this.deferred_installed = false;
+                            let entries = this.entries.clone();
+                            let tx = this.tx.clone();
+                            std::thread::spawn(move || {
+                                let installed = resolve_installed(
+                                    &entries,
+                                    &platform::recently_installed_names(),
+                                );
+                                let _ = tx.send(UiEvent::Installed(installed));
+                            });
+                        }
+                        if this.deferred_index {
+                            this.deferred_index = false;
+                            let tx = this.tx.clone();
+                            std::thread::spawn(move || {
+                                let entries = crate::index::rebuild();
+                                let _ = tx.send(UiEvent::Index(entries));
+                            });
+                        }
+                        if this.deferred_icons {
+                            this.deferred_icons = false;
+                            this.request_icons();
+                        }
                     }
                     if show {
                         // The window is still hidden; the render pass will
@@ -392,24 +474,24 @@ impl WindRun {
                         this.handle_event(event, cx);
                         dirty = true;
                     }
-                    if platform::take_quit_request() {
+                    if quit {
                         cx.quit();
                     }
-                    if this.hotkey_capture.is_some() && !platform::is_window_visible() {
+                    if this.hotkey_capture.is_some() && !visible {
                         // The window lost focus while capturing: put the
                         // shortcuts back so they keep working.
                         this.hotkey_capture = None;
                         platform::set_hotkeys(&this.config.hotkeys, false);
                         dirty = true;
                     }
-                    if let Some(failed) = platform::take_hotkey_failures() {
+                    if let Some(failed) = failures {
                         this.hotkey_failed = failed;
                         dirty = true;
                     }
                     let caret_on = (chats::now_millis().saturating_sub(this.blink_epoch) / 530) % 2 == 0;
                     if caret_on != this.caret_on {
                         this.caret_on = caret_on;
-                        if this.has_text_input() && platform::is_window_visible() {
+                        if this.has_text_input() && visible {
                             dirty = true;
                         }
                     }
@@ -521,6 +603,12 @@ impl WindRun {
                     &self.entries.len().to_string(),
                 ));
             }
+            UiEvent::Installed(installed) => {
+                self.installed = installed;
+                if self.mode == Mode::Launch && self.query.trim().is_empty() {
+                    self.recompute();
+                }
+            }
             UiEvent::Icon(target, png) => {
                 self.icon_pending.remove(&target);
                 let image = png.map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes)));
@@ -612,6 +700,9 @@ impl WindRun {
 
     /// Ask the icon worker for every visible Launch row that has no icon yet.
     fn request_icons(&mut self) {
+        if self.deferred_icons {
+            return;
+        }
         let mut wanted: Vec<usize> = Vec::new();
         for row in &self.rows {
             match row {
@@ -992,9 +1083,16 @@ impl WindRun {
         let Some(&index) = self.install_view.get(self.install_sel) else { return };
         let Some(app) = self.install.get(index).cloned() else { return };
         if let Some(id) = app.winget {
+            if !platform::valid_winget_id(&id) {
+                self.status = Some(self.tr(Key::StInvalidWinget).to_string());
+                return;
+            }
             self.status = Some(i18n::fmt1(self.tr(Key::StInstalling), &app.name));
-            platform::winget_install_window(&app.name, &id);
-            platform::hide_window();
+            if platform::winget_install_window(&app.name, &id) {
+                platform::hide_window();
+            } else {
+                self.status = Some(self.tr(Key::StInvalidWinget).to_string());
+            }
         } else if let Some(url) = app.url {
             std::thread::spawn(move || platform::open_url(&url));
             platform::hide_window();
@@ -1004,9 +1102,16 @@ impl WindRun {
     fn uninstall_selected(&mut self) {
         let Some(&index) = self.uninstall_view.get(self.uninstall_sel) else { return };
         let Some(package) = self.packages.get(index).cloned() else { return };
+        if !platform::valid_winget_id(&package.id) {
+            self.status = Some(self.tr(Key::StInvalidWinget).to_string());
+            return;
+        }
         self.status = Some(i18n::fmt1(self.tr(Key::StUninstalling), &package.name));
-        platform::winget_uninstall_window(&package.name, &package.id);
-        platform::hide_window();
+        if platform::winget_uninstall_window(&package.name, &package.id) {
+            platform::hide_window();
+        } else {
+            self.status = Some(self.tr(Key::StInvalidWinget).to_string());
+        }
     }
 
     fn activate_setting(&mut self, cx: &mut Context<Self>) {
@@ -1027,11 +1132,15 @@ impl WindRun {
             4 => self.switch_mode(Mode::Hotkeys, cx),
             5 => {
                 self.config.register_autorun = !self.config.register_autorun;
-                if self.config.register_autorun {
-                    platform::register_autorun();
-                } else {
-                    platform::remove_autorun();
-                }
+                let register = self.config.register_autorun;
+                // reg.exe waits are blocking; keep them off the UI thread.
+                std::thread::spawn(move || {
+                    if register {
+                        platform::register_autorun();
+                    } else {
+                        platform::remove_autorun();
+                    }
+                });
                 self.config.save();
             }
             6 => {

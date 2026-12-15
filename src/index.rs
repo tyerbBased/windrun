@@ -29,17 +29,23 @@ struct Cache {
 
 const CACHE_VERSION: u32 = 3;
 
-pub fn load_or_build() -> Vec<AppEntry> {
+/// The cached index, if a valid cache file exists. Cheap enough for the
+/// startup critical path; `None` means a rebuild is needed (which spawns
+/// PowerShell for AppsFolder and should run off the startup path).
+pub fn load_cache() -> Option<Vec<AppEntry>> {
     let path = crate::config::index_path();
-    if let Ok(text) = fs::read_to_string(&path) {
-        if let Ok(cache) = serde_json::from_str::<Cache>(&text) {
-            if cache.version == CACHE_VERSION && !cache.entries.is_empty() {
-                // Never surface folder entries (defence for stale caches).
-                return cache.entries.into_iter().filter(|e| !e.folder).collect();
-            }
-        }
+    let text = fs::read_to_string(&path).ok()?;
+    let cache: Cache = serde_json::from_str(&text).ok()?;
+    if cache.version == CACHE_VERSION && !cache.entries.is_empty() {
+        // Never surface folder entries (defence for stale caches).
+        Some(cache.entries.into_iter().filter(|e| !e.folder).collect())
+    } else {
+        None
     }
-    rebuild()
+}
+
+pub fn load_or_build() -> Vec<AppEntry> {
+    load_cache().unwrap_or_else(rebuild)
 }
 
 pub fn rebuild() -> Vec<AppEntry> {
@@ -85,12 +91,13 @@ pub fn rebuild() -> Vec<AppEntry> {
     add_builtin(&mut entries, &mut seen_names, "Task Manager", "taskmgr.exe", LaunchKind::Path);
     add_builtin(&mut entries, &mut seen_names, "Registry Editor", "regedit.exe", LaunchKind::Path);
 
-    entries.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    let cache = Cache { version: CACHE_VERSION, entries: entries.clone() };
+    // Lowercase keys are computed once per entry, not per comparison.
+    entries.sort_by_cached_key(|entry| entry.name.to_lowercase());
     let dir = crate::config::local_dir();
     let _ = fs::create_dir_all(&dir);
-    if let Ok(text) = serde_json::to_string(&cache) {
-        let _ = fs::write(crate::config::index_path(), text);
+    if let Ok(file) = fs::File::create(crate::config::index_path()) {
+        let cache = serde_json::json!({ "version": CACHE_VERSION, "entries": &entries });
+        let _ = serde_json::to_writer(std::io::BufWriter::new(file), &cache);
     }
     crate::platform::log(&format!("index rebuilt: {} entries", entries.len()));
     entries
@@ -129,14 +136,20 @@ fn walk(
     let Ok(read_dir) = fs::read_dir(dir) else { return };
     for item in read_dir.flatten() {
         let path = item.path();
-        let Ok(meta) = item.metadata() else { continue };
+        // DirEntry::file_type comes from the directory enumeration (no
+        // extra stat); only symlinks need a metadata() follow-up stat.
+        let Ok(file_type) = item.file_type() else { continue };
+        let is_dir = file_type.is_dir()
+            || (file_type.is_symlink() && item.metadata().map(|m| m.is_dir()).unwrap_or(false));
+        let is_file = file_type.is_file()
+            || (file_type.is_symlink() && item.metadata().map(|m| m.is_file()).unwrap_or(false));
         let path_key = path.to_string_lossy().to_lowercase();
         if !seen_paths.insert(path_key) {
             continue;
         }
-        if meta.is_dir() {
+        if is_dir {
             walk(&path, depth + 1, entries, seen_paths, seen_names);
-        } else if meta.is_file() {
+        } else if is_file {
             let name = item.file_name().to_string_lossy().to_string();
             if name.eq_ignore_ascii_case("desktop.ini") {
                 continue;
@@ -173,12 +186,13 @@ fn apps_folder() -> Option<Vec<RawStartApp>> {
     let _ = fs::create_dir_all(&dir);
     let out_path = dir.join("startapps.json");
     let _ = fs::remove_file(&out_path);
-    let escaped = out_path.to_string_lossy().replace('\'', "''");
-    let script = format!(
-        "$s=New-Object -ComObject Shell.Application; $a=@($s.NameSpace('shell:AppsFolder').Items() | ForEach-Object {{ [pscustomobject]@{{Name=$_.Name;AppID=$_.Path}} }}); [IO.File]::WriteAllText('{escaped}', (ConvertTo-Json -InputObject $a -Compress), [Text.Encoding]::UTF8)"
-    );
+    // The output path goes through an environment variable, never string
+    // interpolation into the script, so a profile path containing quotes
+    // or other punctuation cannot alter the command.
+    let script = "$s=New-Object -ComObject Shell.Application; $a=@($s.NameSpace('shell:AppsFolder').Items() | ForEach-Object { [pscustomobject]@{Name=$_.Name;AppID=$_.Path} }); [IO.File]::WriteAllText($env:WINDRUN_OUT, (ConvertTo-Json -InputObject $a -Compress), [Text.Encoding]::UTF8)";
     let status = Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script])
+        .env("WINDRUN_OUT", &out_path)
+        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
         .creation_flags(0x08000000)
         .status();
     if status.map(|s| !s.success()).unwrap_or(true) {

@@ -218,6 +218,7 @@ strings! {
     StIndexed => ["Indexed {} apps", "Проіндексовано програм: {}", "Zindeksowano aplikacji: {}"],
     StReindexing => ["Reindexing...", "Індексація...", "Indeksowanie..."],
     StLoadingPackages => ["Loading winget packages...", "Завантаження пакетів winget...", "Ładowanie pakietów winget..."],
+    StInvalidWinget => ["Invalid winget id; nothing was run.", "Неприпустимий ідентифікатор winget; нічого не запущено.", "Nieprawidłowy identyfikator winget; nic nie uruchomiono."],
     StInstalling => ["Installing {} in PowerShell...", "Встановлення {} у PowerShell...", "Instalowanie {} w PowerShell..."],
     StUninstalling => ["Uninstalling {} in PowerShell...", "Видалення {} у PowerShell...", "Odinstalowywanie {} w PowerShell..."],
     StNeedKey => ["Add a Gemini API key first", "Спочатку додайте ключ API Gemini", "Najpierw dodaj klucz API Gemini"],

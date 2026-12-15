@@ -9,7 +9,7 @@ use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU8, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use windows::core::{BOOL, PCWSTR};
 use windows::Win32::Foundation::{
@@ -69,17 +69,39 @@ static HOTKEY_THREAD: AtomicU32 = AtomicU32::new(0);
 /// Shortcuts that could not be registered in the last pass (taken by the UI).
 static HOTKEY_FAILED: Mutex<Option<Vec<usize>>> = Mutex::new(None);
 
+static LOG_PATH: OnceLock<std::path::PathBuf> = OnceLock::new();
+static LOG_LOCK: Mutex<()> = Mutex::new(());
+const MAX_LOG_BYTES: u64 = 1024 * 1024;
+
+fn cached_log_path() -> &'static std::path::PathBuf {
+    LOG_PATH.get_or_init(|| {
+        let path = config::log_path();
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        path
+    })
+}
+
 pub fn log(message: &str) {
-    let dir = config::local_dir();
-    let _ = std::fs::create_dir_all(&dir);
+    let _guard = LOG_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let path = cached_log_path();
+    // Rotate once at ~1 MB so a long-running hidden process cannot grow
+    // the log without bound. The previous log is kept as windrun.log.bak.
+    if std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) > MAX_LOG_BYTES {
+        let backup = path.with_extension("log.bak");
+        let _ = std::fs::remove_file(&backup);
+        let _ = std::fs::rename(path, &backup);
+    }
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(config::log_path()) {
+    let message = message.replace('\n', " ").replace('\r', " ");
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(file, "[{stamp}] {message}");
     }
 }
 
 pub fn log_path_string() -> String {
-    config::log_path().to_string_lossy().to_string()
+    cached_log_path().to_string_lossy().to_string()
 }
 
 pub fn already_running() -> bool {
@@ -92,7 +114,7 @@ pub fn already_running() -> bool {
     }
 }
 
-pub fn init(window: &gpui::Window) {
+pub fn init(window: &gpui::Window, hotkeys: &config::Hotkeys) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     if let Ok(handle) = HasWindowHandle::window_handle(window) {
         if let RawWindowHandle::Win32(win32) = handle.as_raw() {
@@ -100,7 +122,7 @@ pub fn init(window: &gpui::Window) {
         }
     }
     remove_window_frame();
-    start_hotkeys();
+    start_hotkeys(hotkeys);
     start_focus_watcher();
 }
 
@@ -476,8 +498,8 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
     }
 }
 
-fn start_hotkeys() {
-    set_hotkeys(&config::load().hotkeys, false);
+fn start_hotkeys(hotkeys: &config::Hotkeys) {
+    set_hotkeys(hotkeys, false);
     std::thread::spawn(|| unsafe {
         HOTKEY_THREAD.store(GetCurrentThreadId(), Ordering::SeqCst);
         register_hotkeys();
@@ -515,8 +537,11 @@ fn hotkey_pressed(index: usize) {
 
 fn start_focus_watcher() {
     std::thread::spawn(|| loop {
-        std::thread::sleep(Duration::from_millis(140));
         let raw = HWND_RAW.load(Ordering::SeqCst);
+        let visible = raw != 0 && unsafe { IsWindowVisible(hwnd()).as_bool() };
+        // Poll quickly only while the window is up; while hidden there is
+        // nothing to hide, so wake rarely instead of 7 times a second.
+        std::thread::sleep(Duration::from_millis(if visible { 140 } else { 500 }));
         if raw == 0 {
             continue;
         }
@@ -926,40 +951,62 @@ pub fn run_command(program: &str, args: &[&str]) {
     let _ = Command::new(program).args(args).creation_flags(CREATE_NO_WINDOW).status();
 }
 
-/// Opens a visible PowerShell window so the user can watch winget's progress.
-pub fn winget_install_window(name: &str, id: &str) {
-    winget_window(
-        &format!("Installing {name}"),
-        &format!(
-            "winget install --id '{}' -e --accept-package-agreements --accept-source-agreements",
-            escape_ps(id)
-        ),
-    );
+/// A winget id must be one plain token: letters, digits and `. _ - +`,
+/// starting alphanumeric, at most 200 chars. Anything else (spaces,
+/// quotes, option-like leading `-`) is rejected before it reaches a shell.
+pub fn valid_winget_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 200
+        && id.chars().next().map(|c| c.is_ascii_alphanumeric()).unwrap_or(false)
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'))
+}
+
+/// Only http(s) URLs may be opened as catalog URL entries. Other schemes
+/// (`shell:`, `mshta:`, `file:`, UNC paths) go through ShellExecute's
+/// "open" verb and must never be reachable from config data.
+pub fn valid_http_url(url: &str) -> bool {
+    let lower = url.trim().to_lowercase();
+    (lower.starts_with("https://") || lower.starts_with("http://"))
+        && url.len() <= 2048
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
 /// Opens a visible PowerShell window so the user can watch winget's progress.
-pub fn winget_uninstall_window(name: &str, id: &str) {
-    winget_window(
-        &format!("Uninstalling {name}"),
-        &format!(
-            "winget uninstall --id '{}' -e --accept-source-agreements",
-            escape_ps(id)
-        ),
-    );
+/// Returns false (and opens nothing) when `id` is not a valid winget id.
+pub fn winget_install_window(name: &str, id: &str) -> bool {
+    winget_window(&format!("Installing {name}"), id, false)
 }
 
-fn escape_ps(value: &str) -> String {
-    value.replace('\'', "''")
+/// Opens a visible PowerShell window so the user can watch winget's progress.
+/// Returns false (and opens nothing) when `id` is not a valid winget id.
+pub fn winget_uninstall_window(name: &str, id: &str) -> bool {
+    winget_window(&format!("Uninstalling {name}"), id, true)
 }
 
-fn winget_window(title: &str, command: &str) {
+fn winget_window(title: &str, id: &str, uninstall: bool) -> bool {
+    if !valid_winget_id(id) {
+        log("refused winget window: invalid winget id");
+        return false;
+    }
+    // The title and id are passed through environment variables, never
+    // interpolated into the script text: a package DisplayName or catalog
+    // name containing a quote or semicolon must not be able to break out
+    // of a PowerShell string and run arbitrary commands. The script below
+    // is a fixed literal.
+    let verb = if uninstall {
+        "winget uninstall --id $env:WINDRUN_WINGET_ID -e --accept-source-agreements"
+    } else {
+        "winget install --id $env:WINDRUN_WINGET_ID -e --accept-package-agreements --accept-source-agreements"
+    };
     let script = format!(
-        "$Host.UI.RawUI.WindowTitle = 'WindRun - {title}'; \
-         Write-Host 'WindRun: {title}' -ForegroundColor Cyan; Write-Host ''; \
-         {command}; \
+        "$Host.UI.RawUI.WindowTitle = $env:WINDRUN_TITLE; \
+         Write-Host $env:WINDRUN_TITLE -ForegroundColor Cyan; Write-Host ''; \
+         {verb}; \
          Write-Host ''; Read-Host 'Press Enter to close'"
     );
     match Command::new("powershell.exe")
+        .env("WINDRUN_TITLE", format!("WindRun - {title}"))
+        .env("WINDRUN_WINGET_ID", id)
         .args([
             "-NoLogo",
             "-NoProfile",
@@ -971,8 +1018,14 @@ fn winget_window(title: &str, command: &str) {
         .creation_flags(CREATE_NEW_CONSOLE)
         .spawn()
     {
-        Ok(_) => log(&format!("opened PowerShell for: {title}")),
-        Err(error) => log(&format!("failed to open PowerShell for {title}: {error}")),
+        Ok(_) => {
+            log(&format!("opened PowerShell for: {title}"));
+            true
+        }
+        Err(error) => {
+            log(&format!("failed to open PowerShell for {title}: {error}"));
+            false
+        }
     }
 }
 
@@ -1042,9 +1095,37 @@ pub fn cancel_power_timer() {
     run_command("shutdown.exe", &["/a"]);
 }
 
+/// True when the Run value already points at `value` with `--autostart`,
+/// so startup can skip spawning `reg.exe` entirely on every boot.
+fn autorun_already_registered(value: &str) -> bool {
+    unsafe {
+        let subkey = wide("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run");
+        let value_name = wide("WindRun");
+        let mut buffer = [0u16; 1024];
+        let mut size = (buffer.len() * std::mem::size_of::<u16>()) as u32;
+        let result = RegGetValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            PCWSTR(value_name.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buffer.as_mut_ptr() as *mut core::ffi::c_void),
+            Some(&mut size),
+        );
+        if result != WIN32_ERROR(0) {
+            return false;
+        }
+        let len = buffer.iter().position(|&unit| unit == 0).unwrap_or(buffer.len());
+        String::from_utf16_lossy(&buffer[..len]) == value
+    }
+}
+
 pub fn register_autorun() {
     let Ok(exe) = std::env::current_exe() else { return };
     let value = format!("\"{}\" --autostart", exe.display());
+    if autorun_already_registered(&value) {
+        return;
+    }
     let _ = Command::new("reg.exe")
         .args([
             "add",

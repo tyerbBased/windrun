@@ -57,14 +57,22 @@ not a greenfield prototype. Prefer small, surgical changes over rewrites.
 
 1. `platform::already_running()` checks a named mutex (`Local\WindRun`). A second
    instance exits immediately.
-2. Load `config.json`, read the Windows theme, load or build the app index.
-3. Optionally register autorun in `HKCU\...\Run`.
+2. Load `config.json`, read the Windows theme, and load the app index **cache
+   only** (`index::load_cache`); detect `--autostart` in the arguments.
+3. Optionally register autorun in `HKCU\...\Run` on a worker thread (skipped
+   entirely when the Run value already matches).
 4. Create a `WindowKind::PopUp` window, `titlebar: None`, 720x480, hidden
    (`show: false`), non-resizable, non-movable, `focus: true`.
-5. `platform::init(window)` stores the HWND, strips the native frame, registers
-   hotkeys, and starts the focus watcher.
-6. `ui::WindRun::new(...)` builds the UI state and starts the event pump.
-7. Hide the window and call `cx.activate(false)`.
+5. `platform::init(window, &config.hotkeys)` stores the HWND, strips the native
+   frame, registers hotkeys (using the already-loaded config — no second
+   `config::load()`), and starts the focus watcher.
+6. On an `--autostart` boot, the installed-apps registry scan, icon warmup and
+   a needed index rebuild are deferred until the window is first shown
+   (`deferred_installed`/`deferred_icons`/`deferred_index` in `ui.rs`, kicked
+   off in `start_events` on the first hotkey show). A manual launch does the
+   registry scan and any index rebuild immediately (still on worker threads).
+7. `ui::WindRun::new(...)` builds the UI state and starts the event pump.
+8. Hide the window and call `cx.activate(false)`.
 
 ### Window lifecycle (`src/platform.rs`)
 
@@ -88,14 +96,17 @@ not a greenfield prototype. Prefer small, surgical changes over rewrites.
   - A shortcut needs Ctrl, Alt or Win plus a letter, digit, F1–F12, Space or a
     navigation key; an empty or invalid text in `config.json` turns it off.
 - A hotkey does **not** show the window directly. It stores `PENDING_MODE` and
-  `PENDING_SHOW` atomics. The UI polls them every 15 ms.
+  `PENDING_SHOW` atomics. The UI polls them every 15 ms while visible, and
+  every 50 ms while hidden and idle (cheap atomic/channel pre-checks run
+  before the UI closure; the closure only runs when something changed or the
+  window is visible).
 - The UI switches mode, applies the size, marks `pending_show`, renders once, and
   only then calls `show_centered(mode)` from `window.on_next_frame`.
   A 250 ms fallback (`show_if_hidden`) handles the rare missed frame callback.
 - In-window mode navigation (Essentials → Settings, etc.) hides the window, waits
   15 ms, applies the new size, waits 45 ms for layout, then re-shows centered.
-- The focus watcher checks every 140 ms and hides the window when it loses
-  foreground focus.
+- The focus watcher checks every 140 ms while the window is visible (500 ms
+  while hidden) and hides the window when it loses foreground focus.
 - `remove_window_frame()` removes `WS_CAPTION`, `WS_THICKFRAME`, `WS_BORDER`,
   `WS_DLGFRAME`, `WS_SYSMENU`, `WS_MINIMIZEBOX`, `WS_MAXIMIZEBOX`, then calls
   `SetWindowPos(..., SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | ...)`. The
@@ -110,15 +121,18 @@ not a greenfield prototype. Prefer small, surgical changes over rewrites.
 ### UI event loop (`src/ui.rs`)
 
 - `ui::WindRun` is the complete state machine.
-- `start_events` runs a `cx.spawn` loop with a 15 ms timer. It:
-  - consumes pending hotkey mode/show,
-  - drains `UiEvent` messages from `std::sync::mpsc`,
-  - ticks the power-timer countdown,
-  - calls `cx.notify()` when something changed.
+- `start_events` runs a `cx.spawn` loop (15 ms visible / 50 ms hidden-idle).
+  It pre-checks pending hotkey mode/show, drains `UiEvent` messages from
+  `std::sync::mpsc`, takes the quit flag and hotkey-failure report, and only
+  then enters the UI closure — which kicks off deferred autostart work on the
+  first show, ticks the power-timer countdown and the caret blink, and calls
+  `cx.notify()` when something changed.
 - Background work sends `UiEvent` variants:
-  - `Index(Vec<AppEntry>)` after a reindex,
+  - `Index(Vec<AppEntry>)` after a reindex or a deferred startup rebuild,
+  - `Installed(Vec<usize>)` after the deferred installed-apps scan,
   - `WingetList(Vec<WingetPackage>)` after `winget list`,
-  - `AiDone(u64, Result<String, String>)` (chat id, answer or error) after an AI request.
+  - `AiDone(u64, Result<String, String>)` (chat id, answer or error) after an AI request,
+  - `Icon(String, Option<Vec<u8>>)` after a shell icon fetch.
 
 ## Modes and sizes
 
@@ -304,7 +318,16 @@ score and name. The Launch screen shows 8 results.
   `language` in `config.json`. All `ui.rs` text goes through `tr(Key::…)`; add a
   string by adding one `Key` row with all three texts in `i18n.rs`.
 - **Winget install/uninstall** must open a visible PowerShell console with progress,
-  and leave it open with `Press Enter to close`.
+  and leave it open with `Press Enter to close`. **Injection safety:** the winget
+  id is validated by `platform::valid_winget_id` both in the UI (`install_selected` /
+  `uninstall_selected`, showing `Key::StInvalidWinget` and refusing to run) and
+  again in `winget_window`; the title and id reach PowerShell only via the
+  `WINDRUN_TITLE` / `WINDRUN_WINGET_ID` environment variables read by a fixed
+  script literal — never interpolate names/ids into the `-Command` string. The
+  AppsFolder query in `index.rs` likewise passes its output path via
+  `WINDRUN_OUT`. The `valid_http_url` check (http/https only) is applied to the
+  remote seed in `sanitize_remote_seed`; a user's own hand-edited config
+  catalog is trusted as before.
 - **Install/Uninstall search**: both modes show the same search line as Launch and
   reuse `self.query` (cleared on every mode switch). Install filters the
   `config.json` catalog (winget entries and URL entries); Uninstall filters only
@@ -331,15 +354,22 @@ score and name. The Launch screen shows 8 results.
 
 ## Configuration and data paths
 
-- Config: `%APPDATA%\WindRun\config.json`. On first startup (file missing or
-  unparsable) it is seeded from
+- Config: `%APPDATA%\WindRun\config.json`. On first startup (file **missing**
+  only) it is seeded from
   `https://raw.githubusercontent.com/tyerbBased/windrun/main/Roaming/WindRun/config.json`
-  (`config::fetch_remote_default`, 10 s deadline on a worker thread; any
-  failure falls back to the built-in defaults). An existing valid config is
-  never overwritten.
+  (`config::fetch_remote_default`, 10 s deadline on a worker thread, body
+  hard-capped at 256 KB; any failure falls back to the built-in defaults).
+  The seed is untrusted network data and is sanitized by
+  `config::sanitize_remote_seed`: `gemini.api_key` and `recent` are dropped,
+  `provider` is forced to Gemini, invalid hotkeys fall back to defaults, and
+  catalog entries are kept only if `platform::valid_winget_id` /
+  `valid_http_url` accept them (max 500). A present-but-unparsable config is
+  backed up to `config.json.bak` and built-in defaults are used — it is
+  **never** silently reseeded. An existing valid config is never overwritten.
 - Chats: `%APPDATA%\WindRun\chats.json`
 - Index cache: `%LOCALAPPDATA%\WindRun\index.json` (version 3)
-- Log: `%LOCALAPPDATA%\WindRun\windrun.log`
+- Log: `%LOCALAPPDATA%\WindRun\windrun.log` (rotated once at ~1 MB to
+  `windrun.log.bak`; newlines in messages are flattened)
 - AppsFolder query cache: `%LOCALAPPDATA%\WindRun\startapps.json` (regenerated)
 - Autorun: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `WindRun`,
   pointing at the current exe with `--autostart`.

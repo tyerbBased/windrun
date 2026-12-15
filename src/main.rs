@@ -22,13 +22,22 @@ fn main() {
     if platform::already_running() {
         return;
     }
+    let autostart = std::env::args().any(|arg| arg == "--autostart");
     let config = config::load();
     let theme = platform::Theme::read();
-    let entries = index::load_or_build();
+    // Only the cheap cache read happens on the startup critical path. A
+    // cache miss is reported to the UI, which rebuilds the index on a
+    // worker thread (deferred to the first show on an autostart boot).
+    let (entries, index_deferred) = match index::load_cache() {
+        Some(entries) => (entries, false),
+        None => (Vec::new(), true),
+    };
     let (tx, rx) = channel();
 
     if config.register_autorun {
-        platform::register_autorun();
+        // Spawning reg.exe must not delay startup; the check inside also
+        // skips the spawn entirely when the Run value is already correct.
+        std::thread::spawn(platform::register_autorun);
     }
 
     gpui_platform::application().run(move |cx: &mut App| {
@@ -53,8 +62,10 @@ fn main() {
         cx.open_window(options, move |window, cx| {
             let focus = cx.focus_handle();
             focus.focus(window, cx);
-            let app = cx.new(|_| ui::WindRun::new(focus, entries.clone(), config.clone(), theme, tx.clone()));
-            platform::init(window);
+            let app = cx.new(|_| {
+                ui::WindRun::new(focus, entries.clone(), config.clone(), theme, tx.clone(), autostart, index_deferred)
+            });
+            platform::init(window, &config.hotkeys);
             app.update(cx, |this, cx| this.start_events(cx, rx));
             app
         })

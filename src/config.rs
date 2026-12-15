@@ -209,44 +209,109 @@ pub fn chats_path() -> PathBuf {
 /// Seeded on first startup when no local config exists yet.
 const DEFAULT_CONFIG_URL: &str =
     "https://raw.githubusercontent.com/tyerbBased/windrun/main/Roaming/WindRun/config.json";
+/// Upper bound for the remote seed and for a local config we will parse.
+const MAX_CONFIG_BYTES: u64 = 256 * 1024;
 
 fn fetch_remote_default() -> Option<Config> {
     // Fetch on a worker thread with a deadline so a hung network cannot
     // stall startup; on any failure the caller falls back to defaults.
+    // The body is read through a hard byte cap so a hostile or broken
+    // server cannot exhaust memory.
+    use std::io::Read;
     let (tx, rx) = std::sync::mpsc::channel::<Option<Config>>();
     std::thread::spawn(move || {
         let fetched = ureq::get(DEFAULT_CONFIG_URL)
             .call()
             .ok()
-            .and_then(|response| response.into_body().read_to_string().ok())
-            .and_then(|text| serde_json::from_str::<Config>(&text).ok());
+            .and_then(|mut response| {
+                let mut text = String::new();
+                let mut limited = response.body_mut().as_reader().take(MAX_CONFIG_BYTES + 1);
+                limited.read_to_string(&mut text).ok()?;
+                (text.len() as u64 <= MAX_CONFIG_BYTES).then_some(text)
+            })
+            .and_then(|text| serde_json::from_str::<Config>(&text).ok())
+            .map(sanitize_remote_seed);
         let _ = tx.send(fetched);
     });
     rx.recv_timeout(std::time::Duration::from_secs(10)).ok().flatten()
 }
 
-pub fn load() -> Config {
-    let path = config_path();
-    if let Ok(text) = fs::read_to_string(&path) {
-        if let Ok(config) = serde_json::from_str::<Config>(&text) {
-            return config;
+/// The remote seed is data from a network service, not from the user: keep
+/// only the parts that are safe to inherit. The API key and recents are
+/// dropped (a compromised repo must not pre-seed them), the provider is
+/// forced to the implemented one, invalid hotkeys fall back to defaults,
+/// and catalog entries are kept only when their winget id / URL validates.
+fn sanitize_remote_seed(mut config: Config) -> Config {
+    config.gemini.api_key.clear();
+    let model = config.gemini.model.trim();
+    if model.is_empty() || model.len() > 100 || model.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        config.gemini.model = default_model();
+    }
+    config.provider = Provider::Gemini;
+    config.recent.clear();
+    for index in 0..HOTKEY_COUNT {
+        let text = config.hotkeys.get(index).to_string();
+        if !text.is_empty() && crate::platform::parse_hotkey(&text).is_none() {
+            config.hotkeys.set(index, HOTKEY_DEFAULTS[index].to_string());
         }
     }
-    // First startup (no usable local config): seed from the repo config.
-    // Existing configs are never touched — this only runs when the file is
-    // missing or unparsable.
-    let config = match fetch_remote_default() {
-        Some(config) => {
-            crate::platform::log("first-run config downloaded from GitHub");
+    config.apps.retain(|app| {
+        let name = app.name.trim();
+        if name.is_empty() || name.len() > 200 {
+            return false;
+        }
+        match (&app.winget, &app.url) {
+            (Some(id), _) => crate::platform::valid_winget_id(id),
+            (None, Some(url)) => crate::platform::valid_http_url(url),
+            (None, None) => false,
+        }
+    });
+    config.apps.truncate(500);
+    config
+}
+
+pub fn load() -> Config {
+    let path = config_path();
+    match fs::read_to_string(&path) {
+        Ok(text) if (text.len() as u64) <= MAX_CONFIG_BYTES => {
+            if let Ok(config) = serde_json::from_str::<Config>(&text) {
+                return config;
+            }
+            // A corrupt user config is backed up, never silently replaced
+            // by the remote seed: fall back to built-in defaults and keep
+            // the original file as config.json.bak for recovery.
+            let backup = path.with_extension("json.bak");
+            let _ = fs::copy(&path, &backup);
+            crate::platform::log("config.json is unparsable; backed up to config.json.bak, using defaults");
+            let config = Config::default();
+            let _ = config.save();
             config
         }
-        None => {
-            crate::platform::log("first-run config download failed, using defaults");
+        Ok(_) => {
+            crate::platform::log("config.json exceeds size limit; using defaults");
             Config::default()
         }
-    };
-    let _ = config.save();
-    config
+        Err(_) if path.exists() => {
+            // Exists but unreadable (permissions/lock): do not seed over it.
+            crate::platform::log("config.json exists but could not be read; using defaults");
+            Config::default()
+        }
+        Err(_) => {
+            // First startup (no local config file): seed from the repo.
+            let config = match fetch_remote_default() {
+                Some(config) => {
+                    crate::platform::log("first-run config downloaded from GitHub");
+                    config
+                }
+                None => {
+                    crate::platform::log("first-run config download failed, using defaults");
+                    Config::default()
+                }
+            };
+            let _ = config.save();
+            config
+        }
+    }
 }
 
 impl Config {

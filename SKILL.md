@@ -60,7 +60,11 @@ repository. `src/ui.rs` is the biggest file; handle it alone when possible.
   `rgb(...)`, `rgba(...)`, `Context<Self>`, `Window`, `AnyElement`.
 - `cx.notify()` after any state change that affects rendering.
 - `on_key_down(cx.listener(Self::on_key))` is attached once on the root element.
-- `cx.spawn(async move |this, cx| { ... })` is used for the 15 ms UI pump.
+- `cx.spawn(async move |this, cx| { ... })` is used for the UI pump: 15 ms while
+  visible, 50 ms while hidden and idle, with cheap atomic/channel pre-checks
+  before `this.update(...)` — the closure only runs when something changed or
+  the window is visible. Keep that structure; do not go back to unconditional
+  per-tick UI work.
 - Do not upgrade GPUI. Do not use APIs from newer GPUI versions.
 - Prefer `Vec<usize>` indices into `entries` over cloning `AppEntry` values in state.
 - `Row` and `Mode` are small enums. Keep match arms exhaustive when adding variants.
@@ -73,6 +77,12 @@ repository. `src/ui.rs` is the biggest file; handle it alone when possible.
   inside a GPUI key handler. Spawn a thread and send results through `UiEvent`.
 - Keep `CREATE_NO_WINDOW` for background commands and `CREATE_NEW_CONSOLE` for
   visible winget PowerShell windows.
+- Never interpolate names, ids or paths into a PowerShell `-Command` string.
+  Validate winget ids with `platform::valid_winget_id` and pass values via
+  environment variables (`WINDRUN_TITLE`, `WINDRUN_WINGET_ID`, `WINDRUN_OUT`)
+  read by a fixed script literal. The remote config seed is sanitized in
+  `config::sanitize_remote_seed` — keep new seed fields out of it unless they
+  are validated there too.
 - Always close registry handles. Handle missing values and `ERROR_NO_MORE_ITEMS`.
 - Do not introduce `unwrap()` on user/system data. Prefer `Option`, `Result`, or a
   graceful skip.
