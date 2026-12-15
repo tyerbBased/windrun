@@ -299,12 +299,6 @@
       "note": "Formerly WingetUI"
     },
     {
-      "name": "Unity",
-      "winget": "Unity.Unity.6000",
-      "url": null,
-      "note": "Unity 6000 editor"
-    },
-    {
       "name": "Unity CLI",
       "winget": "Unity.CLI",
       "url": null,
