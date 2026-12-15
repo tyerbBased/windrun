@@ -5,30 +5,6 @@
   },
   "apps": [
     {
-      "name": ".NET Desktop Runtime 10",
-      "winget": "Microsoft.DotNet.DesktopRuntime.10",
-      "url": null,
-      "note": null
-    },
-    {
-      "name": ".NET Desktop Runtime 9",
-      "winget": "Microsoft.DotNet.DesktopRuntime.9",
-      "url": null,
-      "note": null
-    },
-    {
-      "name": ".NET Desktop Runtime 8",
-      "winget": "Microsoft.DotNet.DesktopRuntime.8",
-      "url": null,
-      "note": null
-    },
-    {
-      "name": ".NET Desktop Runtime 6",
-      "winget": "Microsoft.DotNet.DesktopRuntime.6",
-      "url": null,
-      "note": null
-    },
-    {
       "name": "7-Zip",
       "winget": "7zip.7zip",
       "url": null,
@@ -177,6 +153,30 @@
       "winget": "Microsoft.VCRedist.2015+.x64",
       "url": null,
       "note": "v14 redistributable covers 2015-2022"
+    },
+    {
+      "name": ".NET Desktop Runtime 10",
+      "winget": "Microsoft.DotNet.DesktopRuntime.10",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": ".NET Desktop Runtime 9",
+      "winget": "Microsoft.DotNet.DesktopRuntime.9",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": ".NET Desktop Runtime 8",
+      "winget": "Microsoft.DotNet.DesktopRuntime.8",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": ".NET Desktop Runtime 6",
+      "winget": "Microsoft.DotNet.DesktopRuntime.6",
+      "url": null,
+      "note": null
     },
     {
       "name": "MSI Afterburner",
@@ -336,7 +336,8 @@
     }
   ],
   "register_autorun": true,
-  "recent": [],
+  "recent": [
+  ],
   "language": "en",
   "provider": "gemini",
   "theme_style": "windows10",
