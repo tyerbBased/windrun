@@ -33,10 +33,9 @@ Windows only. Licensed under **MIT OR Apache-2.0**.
   and any index rebuild are deferred until the window is first shown, and while
   hidden the process does almost no periodic work.
 
-## Building from source
+<img width="507" height="387" alt="зображення" src="https://github.com/user-attachments/assets/12c7d302-8c0d-4db0-b055-baaa514ed1da" /> <img width="759" height="516" alt="зображення" src="https://github.com/user-attachments/assets/6e6f0825-e093-497c-a48a-778cd5c32d70" />
 
-<img width="507" height="387" alt="зображення" src="https://github.com/user-attachments/assets/12c7d302-8c0d-4db0-b055-baaa514ed1da" />
-<img width="759" height="516" alt="зображення" src="https://github.com/user-attachments/assets/6e6f0825-e093-497c-a48a-778cd5c32d70" />
+## Building from source
 
 ### Requirements
 
