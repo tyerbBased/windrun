@@ -1,0 +1,196 @@
+{
+  "gemini": {
+    "api_key": "",
+    "model": "gemini-4-hydrogen"
+  },
+  "apps": [
+    {
+      "name": "7-Zip",
+      "winget": "7zip.7zip",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "VLC",
+      "winget": "VideoLAN.VLC",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "Firefox",
+      "winget": "Mozilla.Firefox",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "VS Code",
+      "winget": "Microsoft.VisualStudioCode",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "CrystalDiskInfo",
+      "winget": "CrystalDewWorld.CrystalDiskInfo",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "CrystalDiskMark",
+      "winget": "CrystalDewWorld.CrystalDiskMark",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "Steam",
+      "winget": "Valve.Steam",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "Patchy (PSD Editor)",
+      "winget": null,
+      "url": "https://github.com/SethRobinson/Patchy/releases",
+      "note": "Not available in winget; download portable release from GitHub"
+    },
+    {
+      "name": "Rufus",
+      "winget": "Rufus.Rufus",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "Ventoy",
+      "winget": "Ventoy.Ventoy",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "TreeSize Free",
+      "winget": "JAMSoftware.TreeSize.Free",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "Epic Games Launcher",
+      "winget": "EpicGames.EpicGamesLauncher",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "WinRAR",
+      "winget": "RARLab.WinRAR",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "Telegram Desktop",
+      "winget": "Telegram.TelegramDesktop",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "Brave",
+      "winget": "Brave.Brave",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "Google Chrome",
+      "winget": "Google.Chrome",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "Git",
+      "winget": "Git.Git",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "Node.js",
+      "winget": "OpenJS.NodeJS.LTS",
+      "url": null,
+      "note": "Use OpenJS.NodeJS for Current instead of LTS"
+    },
+    {
+      "name": "Python 3",
+      "winget": "Python.Python.3.13",
+      "url": null,
+      "note": "Specify version suffix (e.g., .3.12 or .3.13) as winget requires minor version"
+    },
+    {
+      "name": "LibreOffice",
+      "winget": "TheDocumentFoundation.LibreOffice",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "OBS Studio",
+      "winget": "OBSProject.OBSStudio",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "MSI Afterburner",
+      "winget": "Guru3D.Afterburner",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "Cinebench R23",
+      "winget": "Maxon.CinebenchR23",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "CPU-Z",
+      "winget": "CPUID.CPU-Z",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "GPU-Z",
+      "winget": "TechPowerUp.GPU-Z",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "Microsoft PowerToys",
+      "winget": "Microsoft.PowerToys",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "Autoruns",
+      "winget": "Microsoft.Sysinternals.Autoruns",
+      "url": null,
+      "note": "Includes both Autoruns.exe and Autoruns64.exe"
+    }
+  ],
+  "register_autorun": true,
+  "recent": [
+    "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\RADMIR Launcher.lnk",
+    "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Sandboxie\\Sandboxie Control.lnk",
+    "C:\\Users\\PC\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\System Tools\\Command Prompt.lnk",
+    "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Accessories\\Notepad.lnk",
+    "C:\\Users\\PC\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Windows PowerShell\\Windows PowerShell.lnk",
+    "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Playit.gg.lnk",
+    "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Accessories\\Paint.lnk",
+    "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\LibreOffice\\LibreOffice Calc.lnk",
+    "C:\\Users\\PC\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Steam\\Steam.lnk",
+    "C:\\Users\\PC\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Firefox.lnk",
+    "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\LibreOffice\\LibreOffice.lnk",
+    "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Node.js\\Node.js documentation.url"
+  ],
+  "language": "uk",
+  "provider": "gemini",
+  "theme_style": "windows10",
+  "hotkeys": {
+    "launch": "Win+Alt+Space",
+    "essentials": "Alt+Space",
+    "chats": "Alt+X",
+    "install": "Alt+I",
+    "uninstall": "Alt+U",
+    "settings": "Alt+S"
+  }
+}
