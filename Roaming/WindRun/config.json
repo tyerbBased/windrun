@@ -5,26 +5,98 @@
   },
   "apps": [
     {
+      "name": ".NET Desktop Runtime 10",
+      "winget": "Microsoft.DotNet.DesktopRuntime.10",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": ".NET Desktop Runtime 9",
+      "winget": "Microsoft.DotNet.DesktopRuntime.9",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": ".NET Desktop Runtime 8",
+      "winget": "Microsoft.DotNet.DesktopRuntime.8",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": ".NET Desktop Runtime 6",
+      "winget": "Microsoft.DotNet.DesktopRuntime.6",
+      "url": null,
+      "note": null
+    },
+    {
       "name": "7-Zip",
       "winget": "7zip.7zip",
       "url": null,
       "note": null
     },
     {
-      "name": "VLC",
-      "winget": "VideoLAN.VLC",
+      "name": "Audacity",
+      "winget": "Audacity.Audacity",
       "url": null,
       "note": null
     },
     {
-      "name": "Firefox",
-      "winget": "Mozilla.Firefox",
+      "name": "AutoHotkey",
+      "winget": "AutoHotkey.AutoHotkey",
       "url": null,
       "note": null
     },
     {
-      "name": "VS Code",
-      "winget": "Microsoft.VisualStudioCode",
+      "name": "Autoruns",
+      "winget": "Microsoft.Sysinternals.Autoruns",
+      "url": null,
+      "note": "Includes both Autoruns.exe and Autoruns64.exe"
+    },
+    {
+      "name": "Blender",
+      "winget": "BlenderFoundation.Blender",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "Brave",
+      "winget": "Brave.Brave",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "ChatGPT",
+      "winget": "OpenAI.ChatGPT",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "Cinebench R23",
+      "winget": "Maxon.CinebenchR23",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "Claude",
+      "winget": "Anthropic.Claude",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "Claude Code",
+      "winget": "Anthropic.ClaudeCode",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "Codex CLI",
+      "winget": "OpenAI.Codex",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "CPU-Z",
+      "winget": "CPUID.CPU-Z",
       "url": null,
       "note": null
     },
@@ -41,62 +113,20 @@
       "note": null
     },
     {
-      "name": "Steam",
-      "winget": "Valve.Steam",
-      "url": null,
-      "note": null
-    },
-    {
-      "name": "Patchy (PSD Editor)",
-      "winget": null,
-      "url": "https://github.com/SethRobinson/Patchy/releases",
-      "note": "Not available in winget; download portable release from GitHub"
-    },
-    {
-      "name": "Rufus",
-      "winget": "Rufus.Rufus",
-      "url": null,
-      "note": null
-    },
-    {
-      "name": "Ventoy",
-      "winget": "Ventoy.Ventoy",
-      "url": null,
-      "note": null
-    },
-    {
-      "name": "TreeSize Free",
-      "winget": "JAMSoftware.TreeSize.Free",
-      "url": null,
-      "note": null
-    },
-    {
       "name": "Epic Games Launcher",
       "winget": "EpicGames.EpicGamesLauncher",
       "url": null,
       "note": null
     },
     {
-      "name": "WinRAR",
-      "winget": "RARLab.WinRAR",
+      "name": "Everything",
+      "winget": "voidtools.Everything",
       "url": null,
       "note": null
     },
     {
-      "name": "Telegram Desktop",
-      "winget": "Telegram.TelegramDesktop",
-      "url": null,
-      "note": null
-    },
-    {
-      "name": "Brave",
-      "winget": "Brave.Brave",
-      "url": null,
-      "note": null
-    },
-    {
-      "name": "Google Chrome",
-      "winget": "Google.Chrome",
+      "name": "Firefox",
+      "winget": "Mozilla.Firefox",
       "url": null,
       "note": null
     },
@@ -107,44 +137,20 @@
       "note": null
     },
     {
-      "name": "Node.js",
-      "winget": "OpenJS.NodeJS.LTS",
-      "url": null,
-      "note": "Use OpenJS.NodeJS for Current instead of LTS"
-    },
-    {
-      "name": "Python 3",
-      "winget": "Python.Python.3.13",
-      "url": null,
-      "note": "Specify version suffix (e.g., .3.12 or .3.13) as winget requires minor version"
-    },
-    {
-      "name": "LibreOffice",
-      "winget": "TheDocumentFoundation.LibreOffice",
+      "name": "GitHub CLI",
+      "winget": "GitHub.cli",
       "url": null,
       "note": null
     },
     {
-      "name": "OBS Studio",
-      "winget": "OBSProject.OBSStudio",
+      "name": "GitHub Desktop",
+      "winget": "GitHub.GitHubDesktop",
       "url": null,
       "note": null
     },
     {
-      "name": "MSI Afterburner",
-      "winget": "Guru3D.Afterburner",
-      "url": null,
-      "note": null
-    },
-    {
-      "name": "Cinebench R23",
-      "winget": "Maxon.CinebenchR23",
-      "url": null,
-      "note": null
-    },
-    {
-      "name": "CPU-Z",
-      "winget": "CPUID.CPU-Z",
+      "name": "Google Chrome",
+      "winget": "Google.Chrome",
       "url": null,
       "note": null
     },
@@ -155,21 +161,182 @@
       "note": null
     },
     {
+      "name": "LibreOffice",
+      "winget": "TheDocumentFoundation.LibreOffice",
+      "url": null,
+      "note": null
+    },
+    {
       "name": "Microsoft PowerToys",
       "winget": "Microsoft.PowerToys",
       "url": null,
       "note": null
     },
     {
-      "name": "Autoruns",
-      "winget": "Microsoft.Sysinternals.Autoruns",
+      "name": "Microsoft Visual C++ 2015-2022 Redistributable (x64)",
+      "winget": "Microsoft.VCRedist.2015+.x64",
       "url": null,
-      "note": "Includes both Autoruns.exe and Autoruns64.exe"
+      "note": "v14 redistributable covers 2015-2022"
+    },
+    {
+      "name": "MSI Afterburner",
+      "winget": "Guru3D.Afterburner",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "Node.js",
+      "winget": "OpenJS.NodeJS.LTS",
+      "url": null,
+      "note": "Use OpenJS.NodeJS for Current instead of LTS"
+    },
+    {
+      "name": "Node.js (Current)",
+      "winget": "OpenJS.NodeJS",
+      "url": null,
+      "note": "Current release; existing Node.js LTS entry kept separately"
+    },
+    {
+      "name": "OBS Studio",
+      "winget": "OBSProject.OBSStudio",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "OpenCode CLI",
+      "winget": "Anomaly.OpenCode",
+      "url": null,
+      "note": "Desktop app: Anomaly.OpenCode.Desktop"
+    },
+    {
+      "name": "Oracle VirtualBox",
+      "winget": "Oracle.VirtualBox",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "Patchy (PSD Editor)",
+      "winget": null,
+      "url": "https://github.com/SethRobinson/Patchy/releases",
+      "note": "Not available in winget; download portable release from GitHub"
+    },
+    {
+      "name": "Prism Launcher",
+      "winget": "PrismLauncher.PrismLauncher",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "PuTTY",
+      "winget": "PuTTY.PuTTY",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "Python 3",
+      "winget": "Python.Python.3.13",
+      "url": null,
+      "note": "Specify version suffix (e.g., .3.12 or .3.13) as winget requires minor version"
+    },
+    {
+      "name": "Roblox",
+      "winget": "Roblox.Roblox",
+      "url": null,
+      "note": "Roblox Player"
+    },
+    {
+      "name": "Rufus",
+      "winget": "Rufus.Rufus",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "Signal",
+      "winget": "OpenWhisperSystems.Signal",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "StartAllBack",
+      "winget": "StartIsBack.StartAllBack",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "Steam",
+      "winget": "Valve.Steam",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "Telegram Desktop",
+      "winget": "Telegram.TelegramDesktop",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "TranslucentTB",
+      "winget": "CharlesMilette.TranslucentTB",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "TreeSize Free",
+      "winget": "JAMSoftware.TreeSize.Free",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "UniGetUI",
+      "winget": "Devolutions.UniGetUI",
+      "url": null,
+      "note": "Formerly WingetUI"
+    },
+    {
+      "name": "Unity",
+      "winget": "Unity.Unity.6000",
+      "url": null,
+      "note": "Unity 6000 editor"
+    },
+    {
+      "name": "Ventoy",
+      "winget": "Ventoy.Ventoy",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "Visual Studio Community 2026",
+      "winget": "Microsoft.VisualStudio.Community",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "VLC",
+      "winget": "VideoLAN.VLC",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "VS Code",
+      "winget": "Microsoft.VisualStudioCode",
+      "url": null,
+      "note": null
+    },
+    {
+      "name": "WhatsApp",
+      "winget": "9NKSQGP7F2NH",
+      "url": null,
+      "note": "Microsoft Store"
+    },
+    {
+      "name": "WinRAR",
+      "winget": "RARLab.WinRAR",
+      "url": null,
+      "note": null
     }
   ],
   "register_autorun": true,
-  "recent": [
-  ],
+  "recent": [],
   "language": "en",
   "provider": "gemini",
   "theme_style": "windows10",
