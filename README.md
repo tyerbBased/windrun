@@ -10,6 +10,10 @@ Windows theme, in Segoe UI with your Windows accent colour and optional acrylic 
 
 Windows only. Licensed under **MIT OR Apache-2.0**.
 
+<p align="center">
+  <img src="docs/images/showcase.png" alt="WindRun: the Essentials menu (Alt+Space) and the Launch search screen (Win+Alt+Space) with app results" width="100%">
+</p>
+
 ## Features
 
 - Search-as-you-type over Start Menu apps and `shell:AppsFolder` (Store) entries,
@@ -32,8 +36,6 @@ Windows only. Licensed under **MIT OR Apache-2.0**.
 - Lightweight at autostart: on a `--autostart` boot the registry scan, icon warmup
   and any index rebuild are deferred until the window is first shown, and while
   hidden the process does almost no periodic work.
-
-<img width="507" height="387" alt="зображення" src="https://github.com/user-attachments/assets/12c7d302-8c0d-4db0-b055-baaa514ed1da" /> <img width="759" height="516" alt="зображення" src="https://github.com/user-attachments/assets/6e6f0825-e093-497c-a48a-778cd5c32d70" />
 
 ## Building from source
 
