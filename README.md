@@ -35,6 +35,9 @@ Windows only. Licensed under **MIT OR Apache-2.0**.
 
 ## Building from source
 
+<img width="507" height="387" alt="зображення" src="https://github.com/user-attachments/assets/12c7d302-8c0d-4db0-b055-baaa514ed1da" />
+<img width="759" height="516" alt="зображення" src="https://github.com/user-attachments/assets/6e6f0825-e093-497c-a48a-778cd5c32d70" />
+
 ### Requirements
 
 - Windows 10 or 11.
