@@ -169,20 +169,8 @@
   ],
   "register_autorun": true,
   "recent": [
-    "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\RADMIR Launcher.lnk",
-    "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Sandboxie\\Sandboxie Control.lnk",
-    "C:\\Users\\PC\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\System Tools\\Command Prompt.lnk",
-    "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Accessories\\Notepad.lnk",
-    "C:\\Users\\PC\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Windows PowerShell\\Windows PowerShell.lnk",
-    "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Playit.gg.lnk",
-    "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Accessories\\Paint.lnk",
-    "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\LibreOffice\\LibreOffice Calc.lnk",
-    "C:\\Users\\PC\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Steam\\Steam.lnk",
-    "C:\\Users\\PC\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Firefox.lnk",
-    "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\LibreOffice\\LibreOffice.lnk",
-    "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Node.js\\Node.js documentation.url"
   ],
-  "language": "uk",
+  "language": "en",
   "provider": "gemini",
   "theme_style": "windows10",
   "hotkeys": {
