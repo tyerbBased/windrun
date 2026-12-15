@@ -206,6 +206,25 @@ pub fn chats_path() -> PathBuf {
     roaming_dir().join("chats.json")
 }
 
+/// Seeded on first startup when no local config exists yet.
+const DEFAULT_CONFIG_URL: &str =
+    "https://raw.githubusercontent.com/tyerbBased/windrun/main/Roaming/WindRun/config.json";
+
+fn fetch_remote_default() -> Option<Config> {
+    // Fetch on a worker thread with a deadline so a hung network cannot
+    // stall startup; on any failure the caller falls back to defaults.
+    let (tx, rx) = std::sync::mpsc::channel::<Option<Config>>();
+    std::thread::spawn(move || {
+        let fetched = ureq::get(DEFAULT_CONFIG_URL)
+            .call()
+            .ok()
+            .and_then(|response| response.into_body().read_to_string().ok())
+            .and_then(|text| serde_json::from_str::<Config>(&text).ok());
+        let _ = tx.send(fetched);
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(10)).ok().flatten()
+}
+
 pub fn load() -> Config {
     let path = config_path();
     if let Ok(text) = fs::read_to_string(&path) {
@@ -213,7 +232,19 @@ pub fn load() -> Config {
             return config;
         }
     }
-    let config = Config::default();
+    // First startup (no usable local config): seed from the repo config.
+    // Existing configs are never touched — this only runs when the file is
+    // missing or unparsable.
+    let config = match fetch_remote_default() {
+        Some(config) => {
+            crate::platform::log("first-run config downloaded from GitHub");
+            config
+        }
+        None => {
+            crate::platform::log("first-run config download failed, using defaults");
+            Config::default()
+        }
+    };
     let _ = config.save();
     config
 }

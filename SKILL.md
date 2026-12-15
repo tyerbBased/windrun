@@ -191,7 +191,9 @@ Settings edit fields already support Ctrl+V, Backspace, Enter to save, Esc to ca
 - Result order: `src/matcher.rs::search`.
 - Empty-query behavior: `src/ui.rs::recompute`.
 - Split detection: `src/ui.rs::find_split`.
-- Keep apps before folders and preserve the `limit` parameter.
+- There are no folder entries (`index.rs` never creates them; search also
+  skips `folder` defensively) — folders shadowed equally named apps in
+  split-screen. Keep the `limit` parameter.
 - Do not change the meaning of scores without checking `find_split` (≥ 500) and the
   Gemini “strong app” threshold (≥ 850).
 

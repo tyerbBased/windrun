@@ -48,33 +48,28 @@ fn is_subsequence(query: &str, text: &str) -> bool {
 }
 
 pub fn search(entries: &[AppEntry], query: &str, limit: usize) -> Vec<usize> {
+    // Folder entries are never shown: they shadow equally named apps
+    // (e.g. the Start Menu "Windows PowerShell" folder vs PowerShell itself).
     if query.trim().is_empty() {
-        // Prefer real apps (shortcuts / executables) over Start Menu folders when
-        // nothing is typed, but keep everything searchable.
         let mut apps: Vec<usize> = (0..entries.len()).filter(|i| !entries[*i].folder).collect();
         apps.sort_by(|a, b| entries[*a].name.to_lowercase().cmp(&entries[*b].name.to_lowercase()));
-        let mut folders: Vec<usize> = (0..entries.len()).filter(|i| entries[*i].folder).collect();
-        folders.sort_by(|a, b| entries[*a].name.to_lowercase().cmp(&entries[*b].name.to_lowercase()));
-        apps.extend(folders);
         apps.truncate(limit);
         return apps;
     }
-    let mut scored: Vec<(bool, i32, &str, usize)> = entries
+    let mut scored: Vec<(i32, &str, usize)> = entries
         .iter()
         .enumerate()
+        .filter(|(_, entry)| !entry.folder)
         .filter_map(|(index, entry)| {
             let score = score(query, &entry.name);
-            (score > 0).then_some((entry.folder, score, entry.name.as_str(), index))
+            (score > 0).then_some((score, entry.name.as_str(), index))
         })
         .collect();
-    // Real apps (shortcuts / executables) always come before Start Menu folders,
-    // then by match quality and name.
     scored.sort_by(|a, b| {
-        a.0.cmp(&b.0)
-            .then_with(|| b.1.cmp(&a.1))
-            .then_with(|| a.2.to_lowercase().cmp(&b.2.to_lowercase()))
+        b.0.cmp(&a.0)
+            .then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase()))
     });
-    scored.into_iter().take(limit).map(|(_, _, _, index)| index).collect()
+    scored.into_iter().take(limit).map(|(_, _, index)| index).collect()
 }
 
 pub fn best_match(entries: &[AppEntry], query: &str) -> Option<(usize, i32)> {
@@ -85,6 +80,7 @@ pub fn best_match(entries: &[AppEntry], query: &str) -> Option<(usize, i32)> {
     entries
         .iter()
         .enumerate()
+        .filter(|(_, entry)| !entry.folder)
         .map(|(index, entry)| (index, score(query, &entry.name)))
         .filter(|(_, score)| *score > 0)
         .max_by_key(|(_, score)| *score)
@@ -99,7 +95,7 @@ mod tests {
         assert!(score("calc", "Calculator") > score("calc", "Windows Calculator"));
         assert_eq!(score("paint", "Paint"), 1000);
         assert!(score("vsc", "Visual Studio Code") > 0);
-        assert!(score("nop", "Notepad") > 0);
+        assert!(score("noz", "Notepad") > 0);
         assert_eq!(score("zzz", "Notepad"), 0);
     }
 }

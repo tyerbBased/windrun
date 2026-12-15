@@ -260,7 +260,7 @@ score and name. The Launch screen shows 8 results.
 
 - **Recents** are non-folder targets only, matched case-insensitively, stored newest
   first, capped at 12, displayed at 8.
-- **Apps before folders** in every search result list.
+- **No folder entries** in the index or search results (see Indexing details).
 - **Arrow navigation wraps** in Essentials, Install, Uninstall, Chats, Settings,
   Hotkeys, Power, PowerTimer fields, and Launch results. Use `step(current, delta, count)`.
 - **Number keys `1`–`9`** jump to and activate that row in Essentials, Settings,
@@ -331,9 +331,14 @@ score and name. The Launch screen shows 8 results.
 
 ## Configuration and data paths
 
-- Config: `%APPDATA%\WindRun\config.json`
+- Config: `%APPDATA%\WindRun\config.json`. On first startup (file missing or
+  unparsable) it is seeded from
+  `https://raw.githubusercontent.com/tyerbBased/windrun/main/Roaming/WindRun/config.json`
+  (`config::fetch_remote_default`, 10 s deadline on a worker thread; any
+  failure falls back to the built-in defaults). An existing valid config is
+  never overwritten.
 - Chats: `%APPDATA%\WindRun\chats.json`
-- Index cache: `%LOCALAPPDATA%\WindRun\index.json` (version 2)
+- Index cache: `%LOCALAPPDATA%\WindRun\index.json` (version 3)
 - Log: `%LOCALAPPDATA%\WindRun\windrun.log`
 - AppsFolder query cache: `%LOCALAPPDATA%\WindRun\startapps.json` (regenerated)
 - Autorun: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `WindRun`,
@@ -367,10 +372,17 @@ omit it for the automatic choice. `hotkeys` entries are `[Win+][Ctrl+][Alt+][Shi
 ## Indexing details
 
 - Roots: `%APPDATA%\Microsoft\Windows\Start Menu\Programs` and
-  `%PROGRAMDATA%\Microsoft\Windows\Start Menu\Programs`.
+  `%PROGRAMDATA%\Microsoft\Windows\Start Menu\Programs` only (nothing else
+  is indexed).
 - Recurses to depth 8.
 - Accepts `.lnk`, `.url`, `.appref-ms`, `.exe`.
-- Creates folder entries as well as app entries.
+- Typing a folder by hand in Launch (`~/Documents`, `desktop`, `documents`,
+  `C:\Program Files`, `%USERPROFILE%\Downloads`, any existing path) resolves
+  on demand via `folder_row` in `ui.rs` to a `Row::Folder` row; Enter opens
+  it via `platform::open_folder` on a worker thread. Not indexed.
+- Creates **no folder entries** (folders would shadow equally named apps,
+  e.g. the Start Menu "Windows PowerShell" folder breaking split-screen);
+  `matcher::search`/`best_match` also skip `folder` entries defensively.
 - Deduplicates paths case-insensitively and names case-insensitively.
 - Skips `desktop.ini` and shortcuts whose name starts with `uninstall `.
 - Adds built-ins: Calculator, Settings, Control Panel, Task Manager, Registry Editor.

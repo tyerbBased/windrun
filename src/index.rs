@@ -27,14 +27,15 @@ struct Cache {
     entries: Vec<AppEntry>,
 }
 
-const CACHE_VERSION: u32 = 2;
+const CACHE_VERSION: u32 = 3;
 
 pub fn load_or_build() -> Vec<AppEntry> {
     let path = crate::config::index_path();
     if let Ok(text) = fs::read_to_string(&path) {
         if let Ok(cache) = serde_json::from_str::<Cache>(&text) {
             if cache.version == CACHE_VERSION && !cache.entries.is_empty() {
-                return cache.entries;
+                // Never surface folder entries (defence for stale caches).
+                return cache.entries.into_iter().filter(|e| !e.folder).collect();
             }
         }
     }
@@ -112,6 +113,9 @@ fn start_menu_roots() -> Vec<PathBuf> {
     roots
 }
 
+/// Recursively indexes shortcuts/executables under `dir`. Folder entries
+/// are never created: a folder named like an app (e.g. Start Menu's
+/// "Windows PowerShell") would otherwise shadow the real app in search.
 fn walk(
     dir: &Path,
     depth: usize,
@@ -131,17 +135,6 @@ fn walk(
             continue;
         }
         if meta.is_dir() {
-            let name = item.file_name().to_string_lossy().to_string();
-            if name == "desktop.ini" {
-                continue;
-            }
-            seen_names.insert(name.to_lowercase());
-            entries.push(AppEntry {
-                name,
-                target: path.to_string_lossy().to_string(),
-                kind: LaunchKind::Path,
-                folder: true,
-            });
             walk(&path, depth + 1, entries, seen_paths, seen_names);
         } else if meta.is_file() {
             let name = item.file_name().to_string_lossy().to_string();

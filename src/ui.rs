@@ -28,6 +28,8 @@ enum Row {
     App(usize),
     Math(String),
     Split { a: usize, b: usize, label: String },
+    /// A folder typed by hand (e.g. `~/Documents`, `C:\Program Files`); Enter opens it.
+    Folder(String),
 }
 
 #[derive(Clone, Copy)]
@@ -595,6 +597,8 @@ impl WindRun {
         let mut rows = Vec::new();
         if let Some(value) = math::eval(&query) {
             rows.push(Row::Math(math::format(value)));
+        } else if let Some(folder) = folder_row(&query) {
+            rows.push(Row::Folder(folder));
         } else if let Some(split) = self.find_split(&query) {
             rows.push(split);
         }
@@ -616,7 +620,7 @@ impl WindRun {
                     wanted.push(*a);
                     wanted.push(*b);
                 }
-                Row::Math(_) => {}
+                Row::Math(_) | Row::Folder(_) => {}
             }
         }
         for index in wanted {
@@ -792,6 +796,11 @@ impl WindRun {
             }
             Row::Math(value) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(value));
+                platform::hide_window();
+            }
+            Row::Folder(path) => {
+                let path = std::path::PathBuf::from(path);
+                std::thread::spawn(move || platform::open_folder(&path));
                 platform::hide_window();
             }
             Row::Split { a, b, .. } => {
@@ -1648,6 +1657,7 @@ impl WindRun {
                 }
                 Row::Math(value) => ("=".to_string(), format!("= {value}"), self.tr(Key::RowCopy).to_string(), true),
                 Row::Split { label, .. } => ("+".to_string(), label.clone(), self.tr(Key::RowSplit).to_string(), false),
+                Row::Folder(path) => (">".to_string(), path.clone(), self.tr(Key::RowOpen).to_string(), false),
             };
             list = list.child(
                 div()
@@ -2238,6 +2248,48 @@ fn rank_items(query: &str, items: &[(&str, &str)]) -> Vec<usize> {
 
 fn first_line(text: &str) -> String {
     text.lines().find(|line| !line.trim().is_empty()).unwrap_or("").trim().to_string()
+}
+
+/// Resolve a hand-typed folder (`~/documents`, `desktop`, `C:\Program Files`,
+/// `%USERPROFILE%\Downloads`) to an existing directory path. The named
+/// shortcuts match exactly (case-insensitive); any other input must look like
+/// a path and exist as a folder. Nothing is indexed — this is on-demand only.
+fn folder_row(query: &str) -> Option<String> {
+    use std::path::PathBuf;
+    let typed = query.trim().trim_end_matches(['\\', '/']);
+    if typed.is_empty() {
+        return None;
+    }
+    let home = std::env::var("USERPROFILE").unwrap_or_default();
+    let named = |tail: &str| (!home.is_empty()).then(|| PathBuf::from(&home).join(tail));
+    let path: PathBuf = match typed.to_lowercase().as_str() {
+        "~" | "home" => PathBuf::from(&home),
+        "documents" | "my documents" => named("Documents")?,
+        "desktop" => named("Desktop")?,
+        "downloads" => named("Downloads")?,
+        "pictures" => named("Pictures")?,
+        "music" => named("Music")?,
+        "videos" => named("Videos")?,
+        "program files" => PathBuf::from(std::env::var("ProgramFiles").ok()?),
+        "program files (x86)" => PathBuf::from(std::env::var("ProgramFiles(x86)").ok()?),
+        _ => {
+            // Expand `~/…`, `$HOME/…`, and a leading `%VAR%` segment.
+            let expanded = if let Some(rest) = typed.strip_prefix("~/").or_else(|| typed.strip_prefix("~\\")) {
+                PathBuf::from(&home).join(rest)
+            } else if let Some(rest) = typed.strip_prefix("$HOME/").or_else(|| typed.strip_prefix("$HOME\\")) {
+                PathBuf::from(&home).join(rest)
+            } else if typed.starts_with('%') {
+                let (var, rest) = typed[1..].split_once('%')?;
+                PathBuf::from(std::env::var(var).ok()?).join(rest.trim_start_matches(['\\', '/']))
+            } else if typed.contains(['\\', '/']) || typed.ends_with(':') {
+                PathBuf::from(typed)
+            } else {
+                return None;
+            };
+            expanded
+        }
+    };
+    path.is_dir().then(|| path.to_string_lossy().to_string())
 }
 
 fn step(current: usize, delta: isize, count: usize) -> usize {
