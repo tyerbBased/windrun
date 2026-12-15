@@ -132,7 +132,7 @@ comment calls them logical pixels, but the Win32 path uses them as-is).
 | `Essentials` | 480x368 | Six-item essentials menu (Alt+Esc quits WindRun) |
 | `Install` | 760x488 | Searchable winget/URL catalog from `config.json` |
 | `Uninstall` | 760x463 | Searchable list of installed winget packages |
-| `Settings` | 620x546 | Gemini key/model, language, theme style, hotkeys, autorun, reindex, folders (10 rows; number keys 1–9) |
+| `Settings` | 620x500 | Gemini key/model, language, theme style, hotkeys, autorun, reindex, folders (9 rows, all with number keys; no Back row, use Esc) |
 | `Power` | 440x400 | Lock/sleep/sign out/restart/shutdown/timer |
 | `PowerTimer` | 500x330 | HH:MM:SS restart/shutdown timer |
 | `Ai` | 760x560 | One AI conversation: messages, Copy buttons, reply box |
@@ -176,6 +176,8 @@ Search for these names rather than relying on line numbers:
 - `send_message` — sends the whole conversation (new chat or follow-up) on a worker thread.
 - `credentials` — key/model per `Provider`; the place to wire new providers.
 - `open_chat` / `delete_selected_chat` — Chats list actions (index into `chats_view`).
+- `request_icons` — asks the icon worker thread for the icons of visible Launch rows;
+  results arrive as `UiEvent::Icon` and are cached in `icons` by launch target.
 - `recompute_chats` — rebuild `chats_view` from `query` (title first, then message text).
 - `activate_hotkey_row` / `capture_hotkey` — Hotkeys screen: start capturing, store a shortcut.
 - `caret` / `fit_tail` / `glyph_em` / `has_text_input` — blinking caret and keeping the end of
@@ -205,6 +207,10 @@ Search for these names rather than relying on line numbers:
 
 - `init` — HWND capture, frame removal, hotkeys, focus watcher.
 - `toggle` / `take_pending_mode` / `take_pending_show` — hotkey handoff.
+- `keyboard_hook` / `take_quit_request` — Alt+Esc quit in Essentials (low-level hook).
+- `icon_png` / `icon_thread_init` — Explorer icon of a launch target as PNG (via
+  `IShellItemImageFactory`), blocking, worker thread only; `encode_png` is a tiny
+  built-in PNG writer.
 - `set_hotkeys` / `parse_hotkey` / `hotkey_from_keystroke` / `hotkey_mode` /
   `take_hotkey_failures` / `set_current_mode` — configurable global shortcuts.
 - `apply_mode_size` / `show_centered` / `show_if_hidden` / `hide_window`.
@@ -260,9 +266,13 @@ score and name. The Launch screen shows 8 results.
 - **Number keys `1`–`9`** jump to and activate that row in Essentials, Settings,
   Hotkeys and Power only. Rows display their number. Essentials has 6 rows (Launch
   app, AI chats, Install, Uninstall, Settings, Power); there is no Quit row:
-  **Alt+Esc in Essentials quits WindRun**. Settings has 10 rows (the last, Back,
-  has no number key). Install, Uninstall and Chats have no number keys: digits
+  **Alt+Esc in Essentials quits WindRun**. Settings has 9 rows (no Back row). Install, Uninstall and Chats have no number keys: digits
   are typed into their search line.
+- **Launch icons**: each row shows a 32 px Explorer icon (.exe/shortcut icon,
+  folder icon for folders, app icon for Store apps), fetched on a worker thread
+  and cached per target. Until it arrives, or when Windows has none (URL
+  entries), the first letter on a tile is shown. Never call the shell for icons
+  from the UI thread.
 - **Text boxes** (Launch/Install/Uninstall/Chats search, the AI reply box and
   Settings edit fields) show a blinking caret (530 ms; solid while typing).
   Text longer than the box keeps its end visible with a leading `…`. Never
@@ -403,10 +413,15 @@ old timestamp). Refresh the timestamps and rebuild:
 ## Known rough edges / accepted limitations
 
 - Moving the window by dragging is laggy; the user explicitly accepted this.
+- Icons need the `Win32_System_Com` feature of the `windows` crate in Cargo.toml.
+  They are 32 px bitmaps (no per-monitor DPI scaling) and are not refreshed
+  until restart if an app's icon changes.
 - Alt+I, Alt+U, Alt+S and Alt+X are global: while WindRun runs, other programs
   do not receive those combinations (change them in Settings > Hotkeys).
-- Alt+Esc is also a Windows window-switch shortcut; it quits WindRun only if
-  Windows delivers it to the window.
+- Alt+Esc is a Windows window-switch shortcut that windows never receive as a key
+  event, so it is caught by a low-level keyboard hook on the hotkey thread
+  (`keyboard_hook`) and only while the Essentials screen is open and in front;
+  the UI then quits via `take_quit_request`. Security software may block hooks.
 - Input text width is estimated per character (`glyph_em`), not measured; very
   unusual text may leave extra space at the left of the box.
 - The Windows 11 look has no rounded window corners (the frame is stripped and

@@ -113,8 +113,8 @@ Touch points:
 - The mode size if the list no longer fits (usually `simple_list` scrolls, but
   check the window height).
 
-Menu counts today: Essentials 6 (no Quit row; Alt+Esc quits), Settings 10
-(number keys 1–9 only), Hotkeys 7 (6 actions + Back), Power 7, PowerTimer 3
+Menu counts today: Essentials 6 (no Quit row; Alt+Esc quits), Settings 9
+(all with number keys, no Back row), Hotkeys 7 (6 actions + Back), Power 7, PowerTimer 3
 fields. The Chats list is a search list (`chats_view`, `recompute_chats`) with no
 number keys.
 
@@ -134,6 +134,12 @@ Touch points:
 
 Keep `Mode::index` and `from_index` in sync. Do not reorder existing indices unless
 you update both functions.
+
+### Change Launch row icons
+
+- Icons come from `platform::icon_png` (worker thread) → `UiEvent::Icon` → `WindRun::icons`;
+  `rows_view` draws the image or the letter fallback. Keep tile size 32 so the 42 px row
+  height (which `Mode::size()` depends on) does not change.
 
 ### Change a searchable list (Install / Uninstall / Chats)
 
@@ -239,7 +245,7 @@ Settings edit fields already support Ctrl+V, Backspace, Enter to save, Esc to ca
   `HOTKEY_COUNT`, `Hotkeys::get/set`, `hotkey_mode`, the Hotkeys rows in
   `WindRun::body` and the i18n labels.
 - In-window keys: `src/ui.rs::on_key`.
-- Preserve: Esc back/close, Alt+Esc quits from Essentials, Tab Launch↔Essentials,
+- Preserve: Esc back/close, Alt+Esc quits from Essentials (via the keyboard hook in `platform.rs`, not `on_key`), Tab Launch↔Essentials,
   arrows wrap, 1–9 activate in Essentials/Settings/Hotkeys/Power only (Install/Uninstall type to search), right
   Shift+Enter for Gemini, Enter activate.
 - Check `modifiers.control`, `modifiers.alt`, `modifiers.platform`, and

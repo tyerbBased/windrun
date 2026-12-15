@@ -14,27 +14,32 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use windows::core::{BOOL, PCWSTR};
 use windows::Win32::Foundation::{
     GetLastError, ERROR_ALREADY_EXISTS, ERROR_NO_MORE_ITEMS, HWND, LPARAM, POINT, RECT,
-    WIN32_ERROR, WPARAM,
+    LRESULT, WIN32_ERROR, SIZE, WPARAM,
 };
 use windows::Win32::System::Registry::{
     RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, RegQueryValueExW, HKEY,
     HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, REG_EXPAND_SZ, REG_SAM_FLAGS,
     REG_SZ, REG_VALUE_TYPE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
 };
+use windows::Win32::System::Com::{CoInitializeEx, IBindCtx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Threading::{CreateMutexW, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL,
     MOD_SHIFT, MOD_WIN, VK_RSHIFT,
 };
-use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::Shell::{
+    IShellItemImageFactory, SHCreateItemFromParsingName, ShellExecuteW, SIIGBF_ICONONLY,
+};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    DeleteObject, GetDC, GetDIBits, GetMonitorInfoW, GetObjectW, MonitorFromPoint, ReleaseDC, BITMAP,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HGDIOBJ, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowRect,
+    CallNextHookEx, EnumWindows, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowRect,
     GetWindowTextLengthW, IsWindowVisible, PostThreadMessageW, SetForegroundWindow, SetWindowLongPtrW,
-    SetWindowPos,
-    ShowWindow, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, MSG, SET_WINDOW_POS_FLAGS, SWP_FRAMECHANGED,
+    SetWindowPos, SetWindowsHookExW,
+    ShowWindow, KBDLLHOOKSTRUCT, WH_KEYBOARD_LL, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, MSG, SET_WINDOW_POS_FLAGS, SWP_FRAMECHANGED,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE,
     SW_SHOWNORMAL, WM_APP, WM_HOTKEY, WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
     WS_SYSMENU, WS_THICKFRAME, WS_EX_TOOLWINDOW,
@@ -57,6 +62,8 @@ const WM_HOTKEYS_CHANGED: u32 = WM_APP + 1;
 /// (modifier bits, virtual key) of each configurable shortcut; `None` = off.
 type Binding = Option<(u32, u32)>;
 static HOTKEY_BINDINGS: Mutex<[Binding; HOTKEY_COUNT]> = Mutex::new([None; HOTKEY_COUNT]);
+/// Set by the keyboard hook when Alt+Esc is pressed in the Essentials screen.
+static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 static HOTKEYS_PAUSED: AtomicBool = AtomicBool::new(false);
 static HOTKEY_THREAD: AtomicU32 = AtomicU32::new(0);
 /// Shortcuts that could not be registered in the last pass (taken by the UI).
@@ -130,6 +137,146 @@ fn remove_window_frame() {
 
 fn hwnd() -> HWND {
     HWND(HWND_RAW.load(Ordering::SeqCst) as *mut core::ffi::c_void)
+}
+
+/// Call once on the icon worker thread before the first `icon_png` (the shell
+/// item factory needs COM).
+pub fn icon_thread_init() {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
+}
+
+/// The Explorer icon of a launch target as PNG bytes, `size` x `size` px:
+/// the .exe or shortcut icon, the folder icon for folders, the app icon for
+/// Store apps. `None` when Windows has no icon for it. Blocking; call it from
+/// a worker thread only.
+pub fn icon_png(entry: &AppEntry, size: i32) -> Option<Vec<u8>> {
+    let name = match entry.kind {
+        LaunchKind::Path => entry.target.clone(),
+        LaunchKind::AppId if entry.target.starts_with("shell:") => entry.target.clone(),
+        LaunchKind::AppId => format!("shell:AppsFolder\\{}", entry.target),
+        LaunchKind::Url => return None,
+    };
+    let name = wide(&name);
+    unsafe {
+        let factory: IShellItemImageFactory =
+            SHCreateItemFromParsingName(PCWSTR(name.as_ptr()), None::<&IBindCtx>).ok()?;
+        let bitmap = factory.GetImage(SIZE { cx: size, cy: size }, SIIGBF_ICONONLY).ok()?;
+        let pixels = bitmap_to_rgba(bitmap);
+        let _ = DeleteObject(HGDIOBJ(bitmap.0));
+        let (width, height, rgba) = pixels?;
+        Some(encode_png(width, height, &rgba))
+    }
+}
+
+/// Read a shell icon bitmap (32-bit BGRA, premultiplied) as straight RGBA.
+unsafe fn bitmap_to_rgba(bitmap: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
+    unsafe {
+        let mut info = BITMAP::default();
+        let read = GetObjectW(
+            HGDIOBJ(bitmap.0),
+            std::mem::size_of::<BITMAP>() as i32,
+            Some(&mut info as *mut _ as *mut core::ffi::c_void),
+        );
+        if read == 0 || info.bmWidth <= 0 || info.bmHeight <= 0 || info.bmWidth > 256 || info.bmHeight > 256 {
+            return None;
+        }
+        let (width, height) = (info.bmWidth, info.bmHeight);
+        let mut header = BITMAPINFO::default();
+        header.bmiHeader = BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            biHeight: -height, // negative = top-down rows
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        };
+        let mut pixels = vec![0u8; (width * height * 4) as usize];
+        let dc = GetDC(None);
+        let lines = GetDIBits(
+            dc,
+            bitmap,
+            0,
+            height as u32,
+            Some(pixels.as_mut_ptr() as *mut core::ffi::c_void),
+            &mut header,
+            DIB_RGB_COLORS,
+        );
+        ReleaseDC(None, dc);
+        if lines == 0 {
+            return None;
+        }
+        // Some icons come without an alpha channel (all zero): make them opaque.
+        let has_alpha = pixels.chunks_exact(4).any(|px| px[3] != 0);
+        for px in pixels.chunks_exact_mut(4) {
+            let (b, g, r) = (px[0] as u32, px[1] as u32, px[2] as u32);
+            let alpha = if has_alpha { px[3] as u32 } else { 255 };
+            let unmultiply = |c: u32| -> u8 {
+                if alpha == 0 || alpha == 255 { c as u8 } else { (c * 255 / alpha).min(255) as u8 }
+            };
+            px[0] = unmultiply(r);
+            px[1] = unmultiply(g);
+            px[2] = unmultiply(b);
+            px[3] = alpha as u8;
+        }
+        Some((width as u32, height as u32, pixels))
+    }
+}
+
+/// Minimal PNG writer (RGBA, no compression) so no image crate is needed.
+fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFFu32;
+        for &byte in data {
+            crc ^= byte as u32;
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+            }
+        }
+        !crc
+    }
+    fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        let mut body = kind.to_vec();
+        body.extend_from_slice(data);
+        out.extend_from_slice(&body);
+        out.extend_from_slice(&crc32(&body).to_be_bytes());
+    }
+
+    let stride = width as usize * 4;
+    let mut raw = Vec::with_capacity((stride + 1) * height as usize);
+    for row in rgba.chunks(stride) {
+        raw.push(0); // filter: none
+        raw.extend_from_slice(row);
+    }
+    // zlib stream made of stored (uncompressed) deflate blocks.
+    let mut z = vec![0x78, 0x01];
+    let mut blocks = raw.chunks(65535).peekable();
+    while let Some(block) = blocks.next() {
+        z.push(if blocks.peek().is_none() { 1 } else { 0 });
+        let len = block.len() as u16;
+        z.extend_from_slice(&len.to_le_bytes());
+        z.extend_from_slice(&(!len).to_le_bytes());
+        z.extend_from_slice(block);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in &raw {
+        a = (a + byte as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    z.extend_from_slice(&((b << 16) | a).to_be_bytes());
+
+    let mut header = Vec::new();
+    header.extend_from_slice(&width.to_be_bytes());
+    header.extend_from_slice(&height.to_be_bytes());
+    header.extend_from_slice(&[8, 6, 0, 0, 0]); // 8-bit RGBA
+    let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    chunk(&mut png, b"IHDR", &header);
+    chunk(&mut png, b"IDAT", &z);
+    chunk(&mut png, b"IEND", &[]);
+    png
 }
 
 /// Which screen shortcut `index` opens: Launch, Essentials, AI chats, Install,
@@ -300,11 +447,43 @@ fn register_hotkeys() {
     }
 }
 
+/// True once after Alt+Esc was pressed while the Essentials screen was in front.
+pub fn take_quit_request() -> bool {
+    QUIT_REQUESTED.swap(false, Ordering::SeqCst)
+}
+
+/// Low-level keyboard hook (runs on the hotkey thread). Windows handles Alt+Esc
+/// itself before a window ever sees it, so the only way to use it is to catch
+/// it here. It is swallowed only while the Essentials screen is open and in front.
+unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe {
+        // 0 = HC_ACTION, 0x100/0x104 = WM_KEYDOWN/WM_SYSKEYDOWN
+        if code == 0 && (wparam.0 == 0x100 || wparam.0 == 0x104) && lparam.0 != 0 {
+            let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+            let alt_down = info.flags.0 & 0x20 != 0; // LLKHF_ALTDOWN
+            if info.vkCode == 0x1B
+                && alt_down
+                && CURRENT_MODE.load(Ordering::SeqCst) == Mode::Essentials.index()
+                && HWND_RAW.load(Ordering::SeqCst) != 0
+                && IsWindowVisible(hwnd()).as_bool()
+                && GetForegroundWindow() == hwnd()
+            {
+                QUIT_REQUESTED.store(true, Ordering::SeqCst);
+                return LRESULT(1);
+            }
+        }
+        CallNextHookEx(None, code, wparam, lparam)
+    }
+}
+
 fn start_hotkeys() {
     set_hotkeys(&config::load().hotkeys, false);
     std::thread::spawn(|| unsafe {
         HOTKEY_THREAD.store(GetCurrentThreadId(), Ordering::SeqCst);
         register_hotkeys();
+        if SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), None, 0).is_err() {
+            log("keyboard hook for Alt+Esc could not be installed");
+        }
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
             if message.message == WM_HOTKEY {

@@ -6,10 +6,12 @@ use crate::index::AppEntry;
 use crate::modes::Mode;
 use crate::{matcher, math, platform};
 use gpui::{
-    ClipboardItem, Context, FocusHandle, KeyDownEvent, ScrollHandle, SharedString, Window, div,
-    prelude::*, px, rgb, rgba,
+    ClipboardItem, Context, FocusHandle, Image, ImageFormat, KeyDownEvent, ScrollHandle,
+    SharedString, Window, div, img, prelude::*, px, rgb, rgba,
 };
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub enum UiEvent {
@@ -17,6 +19,8 @@ pub enum UiEvent {
     WingetList(Vec<platform::WingetPackage>),
     /// (chat id, provider answer or error text)
     AiDone(u64, Result<String, String>),
+    /// (launch target, PNG of its icon, or None when Windows has none)
+    Icon(String, Option<Vec<u8>>),
 }
 
 #[derive(Clone)]
@@ -236,6 +240,10 @@ pub struct WindRun {
     hotkey_failed: Vec<usize>,
     caret_on: bool,
     blink_epoch: u64,
+    /// Launch icons by target; `None` = Windows has no icon (letter fallback).
+    icons: HashMap<String, Option<Arc<Image>>>,
+    icon_pending: HashSet<String>,
+    icon_tx: Sender<AppEntry>,
 }
 
 impl WindRun {
@@ -247,6 +255,16 @@ impl WindRun {
         tx: Sender<UiEvent>,
     ) -> Self {
         let installed = resolve_installed(&entries, &platform::recently_installed_names());
+        // Icons are fetched on one worker thread so the UI never waits on the shell.
+        let (icon_tx, icon_rx) = std::sync::mpsc::channel::<AppEntry>();
+        let icon_events = tx.clone();
+        std::thread::spawn(move || {
+            platform::icon_thread_init();
+            for entry in icon_rx {
+                let png = platform::icon_png(&entry, 32);
+                let _ = icon_events.send(UiEvent::Icon(entry.target.clone(), png));
+            }
+        });
         let mut app = Self {
             focus,
             mode: Mode::Launch,
@@ -290,6 +308,9 @@ impl WindRun {
             hotkey_failed: Vec::new(),
             caret_on: true,
             blink_epoch: chats::now_millis(),
+            icons: HashMap::new(),
+            icon_pending: HashSet::new(),
+            icon_tx,
         };
         app.install = app.config.apps.clone();
         app.recompute_install();
@@ -368,6 +389,9 @@ impl WindRun {
                     for event in events {
                         this.handle_event(event, cx);
                         dirty = true;
+                    }
+                    if platform::take_quit_request() {
+                        cx.quit();
                     }
                     if this.hotkey_capture.is_some() && !platform::is_window_visible() {
                         // The window lost focus while capturing: put the
@@ -495,6 +519,11 @@ impl WindRun {
                     &self.entries.len().to_string(),
                 ));
             }
+            UiEvent::Icon(target, png) => {
+                self.icon_pending.remove(&target);
+                let image = png.map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes)));
+                self.icons.insert(target, image);
+            }
             UiEvent::WingetList(packages) => {
                 self.packages = packages;
                 self.busy = false;
@@ -560,6 +589,7 @@ impl WindRun {
             }
             self.rows = rows.into_iter().map(Row::App).collect();
             self.selected = 0;
+            self.request_icons();
             return;
         }
         let mut rows = Vec::new();
@@ -573,6 +603,29 @@ impl WindRun {
         }
         self.rows = rows;
         self.selected = 0;
+        self.request_icons();
+    }
+
+    /// Ask the icon worker for every visible Launch row that has no icon yet.
+    fn request_icons(&mut self) {
+        let mut wanted: Vec<usize> = Vec::new();
+        for row in &self.rows {
+            match row {
+                Row::App(index) => wanted.push(*index),
+                Row::Split { a, b, .. } => {
+                    wanted.push(*a);
+                    wanted.push(*b);
+                }
+                Row::Math(_) => {}
+            }
+        }
+        for index in wanted {
+            let Some(entry) = self.entries.get(index) else { continue };
+            if self.icons.contains_key(&entry.target) || !self.icon_pending.insert(entry.target.clone()) {
+                continue;
+            }
+            let _ = self.icon_tx.send(entry.clone());
+        }
     }
 
     /// Rebuild the filtered Install list (indices into `self.install`) from the
@@ -985,11 +1038,10 @@ impl WindRun {
                 let dir = config::roaming_dir();
                 std::thread::spawn(move || platform::open_folder(&dir));
             }
-            8 => {
+            _ => {
                 let dir = config::local_dir();
                 std::thread::spawn(move || platform::open_folder(&dir));
             }
-            _ => self.switch_mode(Mode::Essentials, cx),
         }
     }
 
@@ -1303,10 +1355,10 @@ impl WindRun {
                     let _ = text;
                 }
                 if key == "up" {
-                    self.settings_sel = step(self.settings_sel, -1, 10);
+                    self.settings_sel = step(self.settings_sel, -1, 9);
                     cx.notify();
                 } else if key == "down" {
-                    self.settings_sel = step(self.settings_sel, 1, 10);
+                    self.settings_sel = step(self.settings_sel, 1, 9);
                     cx.notify();
                 } else if let Some(index) = number_key(key) {
                     if index < 9 {
@@ -1580,9 +1632,13 @@ impl WindRun {
         for (index, row) in self.rows.iter().enumerate() {
             let selected = index == self.selected;
             let background = if selected { rgb(p.selected) } else { rgba(0x00000000) };
+            let mut image: Option<Arc<Image>> = None;
             let (icon, title, hint, mono) = match row {
                 Row::App(entry_index) => {
                     let entry = &self.entries[*entry_index];
+                    if let Some(Some(found)) = self.icons.get(&entry.target) {
+                        image = Some(found.clone());
+                    }
                     let icon = if entry.folder {
                         ">".to_string()
                     } else {
@@ -1604,19 +1660,24 @@ impl WindRun {
                     .rounded(px(p.r_row))
                     .bg(background)
                     .child(selection_bar(p, selected))
-                    .child(
-                        div()
+                    .child({
+                        let tile = div()
                             .flex()
                             .flex_none()
                             .items_center()
                             .justify_center()
-                            .size(px(26.))
-                            .rounded(px(p.r_tile))
-                            .bg(if selected { rgb(p.accent) } else { rgb(p.panel) })
-                            .text_size(px(12.))
-                            .text_color(if selected { rgb(p.on_accent) } else { rgb(p.muted) })
-                            .child(icon),
-                    )
+                            .size(px(32.))
+                            .rounded(px(p.r_tile));
+                        match image {
+                            // Real Explorer icon: no tile background, it has its own transparency.
+                            Some(image) => tile.child(img(image).size(px(32.))),
+                            None => tile
+                                .bg(if selected { rgb(p.accent) } else { rgb(p.panel) })
+                                .text_size(px(12.))
+                                .text_color(if selected { rgb(p.on_accent) } else { rgb(p.muted) })
+                                .child(icon),
+                        }
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -1958,9 +2019,8 @@ impl WindRun {
                     (self.tr(Key::SetReindex).to_string(), self.tr(Key::ValEnter).to_string()),
                     (self.tr(Key::SetOpenConfig).to_string(), String::new()),
                     (self.tr(Key::SetOpenData).to_string(), String::new()),
-                    (self.tr(Key::Back).to_string(), String::new()),
                 ];
-                self.simple_list(p, &rows, self.settings_sel, 10, true).into_any_element()
+                self.simple_list(p, &rows, self.settings_sel, 9, true).into_any_element()
             }
             Mode::Power => {
                 let timer_detail = match self.active_timer {
