@@ -1,7 +1,25 @@
 {
-  "gemini": {
-    "api_key": "",
-    "model": "gemini-flash-latest"
+  "register_autorun": true,
+  "recent": [],
+  "language": "en",
+  "provider": "gemini",
+  "openrouter": { "api_key": "", "model": "openai/gpt-4o-mini" },
+  "agentrouter": { "api_key": "", "model": "deepseek-v4.1-flash" },
+  "openai": { "api_key": "", "model": "gpt-4o-mini" },
+  "claude": { "api_key": "", "model": "claude-sonnet-4-5" },
+  "deepseek": { "api_key": "", "model": "deepseek-chat" },
+  "gemini": { "api_key": "", "model": "gemini-flash-latest" },
+  "theme_style": "windows11",
+  "hotkeys": {
+    "launch": "Win+Alt+Space",
+    "essentials": "Alt+Space",
+    "chats": "Alt+X",
+    "install": "Alt+I",
+    "uninstall": "Alt+U",
+    "settings": "Alt+S",
+    "reindex": "Alt+R",
+    "config_folder": "Alt+C",
+    "data_folder": "Alt+D"
   },
   "apps": [
     {
@@ -347,25 +365,4 @@
       "note": null
     }
   ],
-  "register_autorun": true,
-  "recent": [],
-  "language": "en",
-  "provider": "gemini",
-  "openrouter": { "api_key": "", "model": "openai/gpt-4o-mini" },
-  "agentrouter": { "api_key": "", "model": "deepseek-v4.1-flash" },
-  "openai": { "api_key": "", "model": "gpt-4o-mini" },
-  "claude": { "api_key": "", "model": "claude-sonnet-4-5" },
-  "deepseek": { "api_key": "", "model": "deepseek-chat" },
-  "theme_style": "windows11",
-  "hotkeys": {
-    "launch": "Win+Alt+Space",
-    "essentials": "Alt+Space",
-    "chats": "Alt+X",
-    "install": "Alt+I",
-    "uninstall": "Alt+U",
-    "settings": "Alt+S",
-    "reindex": "Alt+R",
-    "config_folder": "Alt+C",
-    "data_folder": "Alt+D"
-  }
 }
