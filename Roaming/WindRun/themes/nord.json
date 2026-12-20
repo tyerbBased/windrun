@@ -1,0 +1,14 @@
+{
+  "name": "Nord",
+  "rounded": true,
+  "radii": { "row": 8.0, "tile": 6.0, "box": 8.0 },
+  "accent": "#88C0D0",
+  "dark": {
+    "bg": "#2E3440", "alpha": 235, "panel": "#3B4252", "border": "#4C566A",
+    "text": "#ECEFF4", "muted": "#9EACBB", "selected": "#434C5E"
+  },
+  "light": {
+    "bg": "#ECEFF4", "alpha": 240, "panel": "#FFFFFF", "border": "#D8DEE9",
+    "text": "#2E3440", "muted": "#5E6B7E", "selected": "#D8DEE9"
+  }
+}
