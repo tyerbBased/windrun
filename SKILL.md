@@ -163,8 +163,10 @@ you update both functions.
 - Chats works the same way with `chats_view` / `recompute_chats`; its "target"
   is all message text joined, so a query also finds words inside a chat.
 - Ranking lives in `rank_items` (name score first, then id/URL substring).
-- Every text box must clip long input: use `fit_tail(text, size_px, max_px)` and a
-  `caret(...)`; never render raw `self.query` in a box.
+- Every text box must clip long input around its caret: use
+  `fit_cursor(text, cursor, size_px, max_px)` and a `caret(...)`; never render raw
+  `self.query` in a box. Caret movement/edits go through `handle_cursor_key`,
+  `insert_at_cursor`, `backspace_at_cursor`, `delete_at_cursor`.
 - Visible rows are the `visible` argument of `simple_list`; if the window height
   or header changes, recheck that the last row is not clipped.
 - Header search line: `WindRun::header` matches on the mode and passes the
@@ -186,14 +188,20 @@ Settings edit fields already support Ctrl+V, Backspace, Enter to save, Esc to ca
 
 ### Change colours, radii or the Windows 10/11 look
 
-- Everything visual comes from `palette(theme, style)` in `src/ui.rs` (colours,
-  accent, `r_row`/`r_tile`/`r_box`, `win11`). Add a field there instead of a
-  literal in a render function.
+- Everything visual comes from `palette(theme, def)` in `src/ui.rs` over a
+  `themes::ThemeDef` (colours, accent, `r_row`/`r_tile`/`r_box`, `rounded`).
+  Add a field there instead of a literal in a render function. Themes are
+  data: built-ins in `src/themes.rs` plus user files in
+  `%APPDATA%\WindRun\themes\*.json` (id = file stem, same id overrides).
+  `themes\` is downloaded from the GitHub repo only when `config::load` seeds
+  a missing `config.json` and `themes\` itself is absent
+  (`themes::download_remote_themes`, failures logged); never create it
+  locally, and a normal run (config present) never re-downloads.
 - `selection_bar` draws the row indicator; row height 42 and `gap_1` must not
-  change per style, because `Mode::size()` is tuned to them.
+  change per theme, because `Mode::size()` is tuned to them.
 - Light/dark is `Theme.dark` (Windows setting); do not add a dark/light setting.
-- The style choice is `Config.theme_style` (`Option`, `None` = automatic by
-  Windows build). Do not make the HWND itself rounded.
+- The theme choice is `Config.theme_style` (`Option<String>` id, `None` =
+  automatic by Windows build). Do not make the HWND itself rounded.
 
 ### Change search ranking or ordering
 

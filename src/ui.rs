@@ -1,6 +1,7 @@
 use crate::ai::{self, ChatMessage, Provider, Role};
 use crate::chats::{self, Chat};
-use crate::config::{self, CatalogApp, ThemeStyle};
+use crate::config::{self, CatalogApp};
+use crate::themes::{self, ThemeDef};
 use crate::i18n::{self, Key};
 use crate::index::AppEntry;
 use crate::modes::Mode;
@@ -63,11 +64,12 @@ struct Palette {
     on_accent: u32,
     /// The 1 px outline drawn around the whole window.
     window_edge: u32,
-    /// Corner radii in px; 0 for the square Windows 10 look.
+    /// Corner radii in px; 0 for square themes.
     r_row: f32,
     r_tile: f32,
     r_box: f32,
-    win11: bool,
+    /// Rounded theme: pill selection indicator instead of a full-height bar.
+    rounded: bool,
 }
 
 /// Linear blend of two 0xRRGGBB colours; `percent` is how much of `b` to use.
@@ -88,25 +90,22 @@ fn luminance(color: u32) -> u32 {
     (r * 299 + g * 587 + b * 114) / 1000
 }
 
-/// Light/dark comes from Windows (`theme.dark`); `style` picks the Windows 10
-/// (square, accent bar, accent-coloured selection) or Windows 11 (rounded,
-/// pill indicator, soft surfaces) look.
-fn palette(theme: platform::Theme, style: ThemeStyle) -> Palette {
-    let win11 = style == ThemeStyle::Windows11;
+/// Light/dark comes from Windows (`theme.dark`); `def` is the resolved theme
+/// (built-in or a user file from `themes\`). A theme may pin its own accent;
+/// otherwise the Windows accent colour is used (adjusted to stay readable).
+fn palette(theme: platform::Theme, def: &ThemeDef) -> Palette {
     let dark = theme.dark;
-    let (bg, alpha, panel, border, text, muted, base_selected) = match (win11, dark) {
-        (false, true) => (0x1f1f1f, 205u8, 0x2b2b2b, 0x3f3f3f, 0xffffff, 0xa6a6a6, 0x333333),
-        (false, false) => (0xf2f2f2, 215u8, 0xffffff, 0xcccccc, 0x000000, 0x5c5c5c, 0xe1e1e1),
-        (true, true) => (0x202020, 210u8, 0x2c2c2c, 0x3a3a3a, 0xffffff, 0x9d9d9d, 0x323232),
-        (true, false) => (0xf3f3f3, 220u8, 0xfbfbfb, 0xe0e0e0, 0x1a1a1a, 0x616161, 0xe8e8e8),
-    };
-    let lum = luminance(theme.accent);
+    let v = def.variant(dark);
+    let (bg, alpha, panel, border, text, muted, base_selected) =
+        (v.bg, v.alpha, v.panel, v.border, v.text, v.muted, v.selected_base);
+    let base_accent = def.accent.unwrap_or(theme.accent);
+    let lum = luminance(base_accent);
     let accent = if dark && lum < 70 {
-        mix(theme.accent, 0xffffff, 35)
+        mix(base_accent, 0xffffff, 35)
     } else if !dark && lum > 200 {
-        mix(theme.accent, 0x000000, 25)
+        mix(base_accent, 0x000000, 25)
     } else {
-        theme.accent
+        base_accent
     };
     let accent_text = if dark {
         mix(accent, 0xffffff, if lum < 110 { 45 } else { 25 })
@@ -115,8 +114,7 @@ fn palette(theme: platform::Theme, style: ThemeStyle) -> Palette {
     };
     let on_accent = if luminance(accent) > 150 { 0x000000 } else { 0xffffff };
     let selected = mix(base_selected, accent, if dark { 18 } else { 12 });
-    let window_edge = if win11 { border } else { mix(border, accent, 55) };
-    let (r_row, r_tile, r_box) = if win11 { (6., 5., 6.) } else { (0., 0., 0.) };
+    let window_edge = if def.rounded { border } else { mix(border, accent, 55) };
     Palette {
         bg,
         alpha,
@@ -129,10 +127,10 @@ fn palette(theme: platform::Theme, style: ThemeStyle) -> Palette {
         accent_text,
         on_accent,
         window_edge,
-        r_row,
-        r_tile,
-        r_box,
-        win11,
+        r_row: def.r_row,
+        r_tile: def.r_tile,
+        r_box: def.r_box,
+        rounded: def.rounded,
     }
 }
 
@@ -163,25 +161,151 @@ fn text_px(text: &str, size: f32) -> f32 {
     text.chars().map(glyph_em).sum::<f32>() * size
 }
 
-/// Keep the end of `text` so it fits in `max_px` at `size` px (an ellipsis
-/// marks the cut). Used for input boxes, where the caret sits at the end.
-fn fit_tail(text: &str, size: f32, max_px: f32) -> String {
-    if text_px(text, size) <= max_px {
-        return text.to_string();
+/// Byte index of the char at `char_index` (clamped to the end of `text`).
+fn byte_at_char(text: &str, char_index: usize) -> usize {
+    text.char_indices()
+        .nth(char_index)
+        .map(|(byte, _)| byte)
+        .unwrap_or(text.len())
+}
+
+/// Insert `text` at `cursor` (a char index) and advance the cursor past it.
+fn insert_at_cursor(text: &mut String, cursor: &mut usize, insert: &str) {
+    let at = *cursor;
+    let byte = byte_at_char(text, at);
+    text.insert_str(byte, insert);
+    *cursor = at + insert.chars().count();
+}
+
+/// Delete the char before `cursor`; returns true when something changed.
+fn backspace_at_cursor(text: &mut String, cursor: &mut usize) -> bool {
+    if *cursor == 0 {
+        return false;
     }
-    let budget = max_px - glyph_em('…') * size;
-    let mut used = 0.0;
-    let mut kept: Vec<char> = Vec::new();
-    for c in text.chars().rev() {
-        let width = glyph_em(c) * size;
-        if used + width > budget {
+    let byte = byte_at_char(text, *cursor - 1);
+    text.remove(byte);
+    *cursor -= 1;
+    true
+}
+
+/// Delete the char at `cursor` (the Delete key); true when something changed.
+fn delete_at_cursor(text: &mut String, cursor: &mut usize) -> bool {
+    let byte = byte_at_char(text, *cursor);
+    if byte >= text.len() {
+        return false;
+    }
+    text.remove(byte);
+    true
+}
+
+/// Move a char cursor one word left/right (Ctrl+arrows): skip spaces, then
+/// the word characters. Word = not whitespace.
+fn word_jump(text: &str, cursor: usize, right: bool) -> usize {
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = cursor.min(chars.len());
+    if right {
+        while i < chars.len() && chars[i].is_whitespace() {
+            i += 1;
+        }
+        while i < chars.len() && !chars[i].is_whitespace() {
+            i += 1;
+        }
+    } else {
+        while i > 0 && chars[i - 1].is_whitespace() {
+            i -= 1;
+        }
+        while i > 0 && !chars[i - 1].is_whitespace() {
+            i -= 1;
+        }
+    }
+    i
+}
+
+/// Handle the caret-movement keys (Left/Right, Ctrl+Left/Right, Home, End)
+/// for a text box. Returns true when the key was one of them (consumed).
+fn handle_cursor_key(text: &str, cursor: &mut usize, key: &str, control: bool) -> bool {
+    let len = text.chars().count();
+    *cursor = (*cursor).min(len);
+    match key {
+        "left" => {
+            *cursor = if control {
+                word_jump(text, *cursor, false)
+            } else {
+                cursor.saturating_sub(1)
+            };
+            true
+        }
+        "right" => {
+            *cursor = if control {
+                word_jump(text, *cursor, true)
+            } else {
+                (*cursor + 1).min(len)
+            };
+            true
+        }
+        "home" => {
+            *cursor = 0;
+            true
+        }
+        "end" => {
+            *cursor = len;
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Split `text` at the caret into (before, after) strings that fit `max_px`,
+/// keeping the caret visible. Ellipses mark a cut-off left/right end. When
+/// everything fits this is just the split at `cursor`.
+fn fit_cursor(text: &str, cursor: usize, size: f32, max_px: f32) -> (String, String) {
+    let chars: Vec<char> = text.chars().collect();
+    let cursor = cursor.min(chars.len());
+    if text_px(text, size) <= max_px {
+        return (
+            chars[..cursor].iter().collect(),
+            chars[cursor..].iter().collect(),
+        );
+    }
+    // Reserve room for a possible ellipsis at each end.
+    let avail = (max_px - 2.0 * glyph_em('…') * size).max(glyph_em('…') * size);
+    let width = |c: char| glyph_em(c) * size;
+    let mut start = cursor;
+    let mut end = cursor;
+    let mut used = 0.0f32;
+    // Grow the window around the caret, alternating sides.
+    loop {
+        let mut grew = false;
+        if start > 0 {
+            let w = width(chars[start - 1]);
+            if used + w <= avail {
+                start -= 1;
+                used += w;
+                grew = true;
+            }
+        }
+        if end < chars.len() {
+            let w = width(chars[end]);
+            if used + w <= avail {
+                end += 1;
+                used += w;
+                grew = true;
+            }
+        }
+        if !grew {
             break;
         }
-        used += width;
-        kept.push(c);
     }
-    kept.reverse();
-    format!("…{}", kept.into_iter().collect::<String>())
+    let mut before = String::new();
+    if start > 0 {
+        before.push('…');
+    }
+    before.extend(&chars[start..cursor]);
+    let mut after: String = chars[cursor..end].iter().collect();
+    if end < chars.len() {
+        after.push('…');
+    }
+    (before, after)
 }
 
 /// Selection indicator at the left edge of a row: a full-height bar in the
@@ -191,7 +315,7 @@ fn selection_bar(p: &Palette, selected: bool) -> gpui::Div {
         .flex_none()
         .w(px(3.))
         .bg(if selected { rgb(p.accent) } else { rgba(0x00000000) });
-    if p.win11 {
+    if p.rounded {
         bar.h(px(16.)).rounded(px(2.))
     } else {
         bar.h(px(42.))
@@ -202,11 +326,17 @@ pub struct WindRun {
     focus: FocusHandle,
     mode: Mode,
     query: String,
+    /// Caret position in `query` as a char index (Left/Right move it).
+    query_cursor: usize,
+    /// Caret position in the Settings edit buffer, as a char index.
+    edit_cursor: usize,
     entries: Vec<AppEntry>,
     installed: Vec<usize>,
     rows: Vec<Row>,
     selected: usize,
     theme: platform::Theme,
+    /// Built-in plus user-loaded (`themes\`) theme definitions.
+    themes: Vec<ThemeDef>,
     config: config::Config,
     tx: Sender<UiEvent>,
     status: Option<String>,
@@ -297,11 +427,14 @@ impl WindRun {
             focus,
             mode: Mode::Launch,
             query: String::new(),
+            query_cursor: 0,
+            edit_cursor: 0,
             entries,
             installed,
             rows: Vec::new(),
             selected: 0,
             theme,
+            themes: themes::load_all(),
             config,
             tx,
             status: None,
@@ -354,14 +487,20 @@ impl WindRun {
         i18n::t(self.config.language, key)
     }
 
-    /// The look in use: the user's choice, else Windows 11 on Windows 11 and
-    /// Windows 10 on anything older.
-    fn style(&self) -> ThemeStyle {
-        self.config.theme_style.unwrap_or(if self.theme.windows11 {
-            ThemeStyle::Windows11
-        } else {
-            ThemeStyle::Windows10
+    /// The theme in use: the user's choice, else Windows 11 on Windows 11
+    /// and Windows 10 on anything older.
+    fn theme_id(&self) -> String {
+        self.config.theme_style.clone().unwrap_or_else(|| {
+            if self.theme.windows11 {
+                "windows11".to_string()
+            } else {
+                "windows10".to_string()
+            }
         })
+    }
+
+    fn theme_def(&self) -> &ThemeDef {
+        themes::find(&self.themes, &self.theme_id())
     }
 
     /// True while a text box with a caret is on screen.
@@ -380,10 +519,14 @@ impl WindRun {
 
     /// Follow Windows live: dark/light and accent can change while WindRun runs.
     /// Blur is decided once when the window is created, so it is not refreshed.
+    /// The theme list is also reloaded here (called on every hotkey show), so
+    /// a theme file dropped into `themes\` while WindRun is running appears
+    /// without a restart.
     fn refresh_theme(&mut self) {
         let fresh = platform::Theme::read();
         self.theme.dark = fresh.dark;
         self.theme.accent = fresh.accent;
+        self.themes = themes::load_all();
     }
 
     fn timer_in(&self, restart: bool, remaining: u64) -> String {
@@ -408,6 +551,7 @@ impl WindRun {
                 let visible = platform::is_window_visible();
                 let pending = platform::take_pending_mode();
                 let show = platform::take_pending_show();
+                let action = platform::take_pending_action();
                 let events: Vec<UiEvent> = rx.try_iter().collect();
                 let quit = platform::take_quit_request();
                 hidden_polls = hidden_polls.wrapping_add(1);
@@ -417,7 +561,8 @@ impl WindRun {
                     None
                 };
                 let first_show = pending.is_some() || show;
-                let has_work = first_show || quit || failures.is_some() || !events.is_empty();
+                let has_work =
+                    first_show || quit || action.is_some() || failures.is_some() || !events.is_empty();
                 if !visible && !has_work {
                     wait = Duration::from_millis(50);
                     continue;
@@ -428,6 +573,10 @@ impl WindRun {
                     if let Some(mode) = pending {
                         this.refresh_theme();
                         this.switch_mode(mode, cx);
+                        dirty = true;
+                    }
+                    if let Some(action) = action {
+                        this.run_action(action);
                         dirty = true;
                     }
                     if first_show {
@@ -512,6 +661,11 @@ impl WindRun {
 
     fn switch_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
         let was_visible = platform::is_window_visible();
+        // Refresh the theme list when opening Settings so a just-added
+        // theme file is in the cycle without reopening the window.
+        if mode == Mode::Settings {
+            self.themes = themes::load_all();
+        }
         self.mode = mode;
         platform::set_current_mode(mode);
         if self.hotkey_capture.take().is_some() {
@@ -520,6 +674,7 @@ impl WindRun {
         self.caret_on = true;
         self.blink_epoch = chats::now_millis();
         self.query.clear();
+        self.query_cursor = 0;
         self.selected = 0;
         self.rows.clear();
         self.status = None;
@@ -652,6 +807,7 @@ impl WindRun {
                         self.ai_error = Some(error);
                         if self.mode == Mode::Ai {
                             if let Some(text) = restored {
+                                self.query_cursor = text.chars().count();
                                 self.query = text;
                             }
                         }
@@ -779,19 +935,30 @@ impl WindRun {
         self.chats_sel = 0;
     }
 
-    /// Shared text editing for the search line: Backspace, Ctrl+V and typed
-    /// characters. Returns true when the query changed.
+    /// Shared text editing for the search line: caret movement (Left/Right,
+    /// Ctrl+arrows, Home, End), Backspace/Delete at the caret, Ctrl+V and
+    /// typed characters. Returns true only when the text changed (pure caret
+    /// moves notify but do not recompute the caller's result list).
     fn edit_query(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         let key = event.keystroke.key.as_str();
         let modifiers = &event.keystroke.modifiers;
+        self.query_cursor = self.query_cursor.min(self.query.chars().count());
+        if handle_cursor_key(&self.query, &mut self.query_cursor, key, modifiers.control) {
+            self.caret_on = true;
+            cx.notify();
+            return false;
+        }
         if key == "backspace" {
-            return self.query.pop().is_some();
+            return backspace_at_cursor(&mut self.query, &mut self.query_cursor);
+        }
+        if key == "delete" {
+            return delete_at_cursor(&mut self.query, &mut self.query_cursor);
         }
         if modifiers.control && key == "v" {
             if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
                 let cleaned: String = text.chars().filter(|c| !c.is_control()).collect();
                 if !cleaned.trim().is_empty() {
-                    self.query.push_str(cleaned.trim());
+                    insert_at_cursor(&mut self.query, &mut self.query_cursor, cleaned.trim());
                     return true;
                 }
             }
@@ -803,7 +970,7 @@ impl WindRun {
                 && !modifiers.platform
                 && !text.chars().any(|c| c.is_control())
             {
-                self.query.push_str(text);
+                insert_at_cursor(&mut self.query, &mut self.query_cursor, text);
                 return true;
             }
         }
@@ -912,18 +1079,13 @@ impl WindRun {
     }
 
     /// Key and model for a provider, or the status text explaining why the
-    /// provider cannot be used. Add the other providers here when they exist.
+    /// provider cannot be used.
     fn credentials(&self, provider: Provider) -> Result<(String, String), Key> {
-        match provider {
-            Provider::Gemini => {
-                let key = self.config.gemini.api_key.trim().to_string();
-                if key.is_empty() {
-                    Err(Key::StNeedKey)
-                } else {
-                    Ok((key, self.config.gemini.model.clone()))
-                }
-            }
-            _ => Err(Key::StProviderSoon),
+        let key = self.config.api_key(provider).trim().to_string();
+        if key.is_empty() {
+            Err(Key::StNeedKey)
+        } else {
+            Ok((key, self.config.model(provider).to_string()))
         }
     }
 
@@ -996,6 +1158,7 @@ impl WindRun {
         self.ai_error = None;
         self.status = None;
         self.query.clear();
+        self.query_cursor = 0;
         self.chat_scroll.scroll_to_bottom();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
@@ -1114,23 +1277,70 @@ impl WindRun {
         }
     }
 
+    /// Rebuild the app index on a worker thread (Settings used to own this;
+    /// now the reindex shortcut does).
+    fn start_reindex(&mut self) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.status = Some(self.tr(Key::StReindexing).to_string());
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let entries = crate::index::rebuild();
+            let _ = tx.send(UiEvent::Index(entries));
+        });
+    }
+
+    /// Action shortcuts that open no screen (indices 6..9 in `config`):
+    /// reindex, open the config folder, open the data folder. The folder
+    /// opens run on worker threads because they pump window messages.
+    fn run_action(&mut self, action: usize) {
+        match action {
+            6 => self.start_reindex(),
+            7 => {
+                let dir = config::roaming_dir();
+                std::thread::spawn(move || platform::open_folder(&dir));
+            }
+            _ => {
+                let dir = config::local_dir();
+                std::thread::spawn(move || platform::open_folder(&dir));
+            }
+        }
+    }
+
     fn activate_setting(&mut self, cx: &mut Context<Self>) {
         match self.settings_sel {
-            0 => self.edit = Some((SettingsField::ApiKey, self.config.gemini.api_key.clone())),
-            1 => self.edit = Some((SettingsField::Model, self.config.gemini.model.clone())),
+            0 => {
+                self.config.provider = self.config.provider.next();
+                self.config.save();
+                self.status = Some(self.tr(Key::StSaved).to_string());
+            }
+            1 => {
+                let provider = self.config.provider;
+                let text = self.config.api_key(provider).to_string();
+                self.edit_cursor = text.chars().count();
+                self.edit = Some((SettingsField::ApiKey, text));
+            }
             2 => {
+                let provider = self.config.provider;
+                let text = self.config.model(provider).to_string();
+                self.edit_cursor = text.chars().count();
+                self.edit = Some((SettingsField::Model, text));
+            }
+            3 => {
                 self.config.language = self.config.language.next();
                 self.config.save();
                 self.status = Some(self.tr(Key::StSaved).to_string());
             }
-            3 => {
-                let next = self.style().other();
+            4 => {
+                let next = themes::next_id(&self.themes, &self.theme_id());
                 self.config.theme_style = Some(next);
                 self.config.save();
                 self.status = Some(self.tr(Key::StSaved).to_string());
             }
-            4 => self.switch_mode(Mode::Hotkeys, cx),
-            5 => {
+            5 => self.switch_mode(Mode::Hotkeys, cx),
+            _ => {
                 self.config.register_autorun = !self.config.register_autorun;
                 let register = self.config.register_autorun;
                 // reg.exe waits are blocking; keep them off the UI thread.
@@ -1143,33 +1353,12 @@ impl WindRun {
                 });
                 self.config.save();
             }
-            6 => {
-                self.busy = true;
-                self.status = Some(self.tr(Key::StReindexing).to_string());
-                let tx = self.tx.clone();
-                std::thread::spawn(move || {
-                    let entries = crate::index::rebuild();
-                    let _ = tx.send(UiEvent::Index(entries));
-                });
-            }
-            7 => {
-                let dir = config::roaming_dir();
-                std::thread::spawn(move || platform::open_folder(&dir));
-            }
-            _ => {
-                let dir = config::local_dir();
-                std::thread::spawn(move || platform::open_folder(&dir));
-            }
         }
     }
 
-    /// Enter on a row of the Hotkeys screen: start capturing a new shortcut,
-    /// or go back from the last row.
+    /// Enter on a row of the Hotkeys screen: start capturing a new shortcut.
+    /// (Returning to Settings is Esc only; there is no Back row.)
     fn activate_hotkey_row(&mut self, cx: &mut Context<Self>) {
-        if self.hotkey_sel >= config::HOTKEY_COUNT {
-            self.switch_mode(Mode::Settings, cx);
-            return;
-        }
         self.hotkey_capture = Some(self.hotkey_sel);
         self.status = None;
         // Pause the global shortcuts so the combination is delivered to this
@@ -1224,7 +1413,6 @@ impl WindRun {
     fn activate_power_selection(&mut self, cx: &mut Context<Self>) {
         match self.power_sel {
             5 => self.switch_mode(Mode::PowerTimer, cx),
-            6 => self.switch_mode(Mode::Essentials, cx),
             _ => {
                 self.activate_power();
                 cx.notify();
@@ -1312,9 +1500,14 @@ impl WindRun {
                 return;
             }
             if key == "enter" {
+                let provider = self.config.provider;
                 match field {
-                    SettingsField::ApiKey => self.config.gemini.api_key = buffer.trim().to_string(),
-                    SettingsField::Model => self.config.gemini.model = buffer.trim().to_string(),
+                    SettingsField::ApiKey => {
+                        self.config.set_api_key(provider, buffer.trim().to_string())
+                    }
+                    SettingsField::Model => {
+                        self.config.set_model(provider, buffer.trim().to_string())
+                    }
                 }
                 self.config.save();
                 self.edit = None;
@@ -1322,11 +1515,16 @@ impl WindRun {
                 cx.notify();
                 return;
             }
+            self.edit_cursor = self.edit_cursor.min(buffer.chars().count());
+            if handle_cursor_key(&buffer, &mut self.edit_cursor, key, modifiers.control) {
+                cx.notify();
+                return;
+            }
             if modifiers.control && key == "v" {
                 if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
                     let cleaned: String = text.chars().filter(|c| !c.is_control()).collect();
                     let mut next = buffer;
-                    next.push_str(cleaned.trim());
+                    insert_at_cursor(&mut next, &mut self.edit_cursor, cleaned.trim());
                     self.edit = Some((field, next));
                     cx.notify();
                 }
@@ -1334,15 +1532,23 @@ impl WindRun {
             }
             if key == "backspace" {
                 let mut next = buffer;
-                next.pop();
+                backspace_at_cursor(&mut next, &mut self.edit_cursor);
+                self.edit = Some((field, next));
+                cx.notify();
+                return;
+            }
+            if key == "delete" {
+                let mut next = buffer;
+                delete_at_cursor(&mut next, &mut self.edit_cursor);
                 self.edit = Some((field, next));
                 cx.notify();
                 return;
             }
             if let Some(text) = &event.keystroke.key_char {
                 if !modifiers.control && !modifiers.alt && !modifiers.platform && !text.chars().any(|c| c.is_control()) {
+                    let text = text.clone();
                     let mut next = buffer;
-                    next.push_str(text);
+                    insert_at_cursor(&mut next, &mut self.edit_cursor, &text);
                     self.edit = Some((field, next));
                     cx.notify();
                 }
@@ -1398,15 +1604,28 @@ impl WindRun {
                     }
                     return;
                 }
+                self.query_cursor = self.query_cursor.min(self.query.chars().count());
+                if handle_cursor_key(&self.query, &mut self.query_cursor, key, modifiers.control) {
+                    cx.notify();
+                    return;
+                }
                 if key == "backspace" {
-                    self.query.pop();
-                    self.recompute();
+                    if backspace_at_cursor(&mut self.query, &mut self.query_cursor) {
+                        self.recompute();
+                    }
+                    cx.notify();
+                    return;
+                }
+                if key == "delete" {
+                    if delete_at_cursor(&mut self.query, &mut self.query_cursor) {
+                        self.recompute();
+                    }
                     cx.notify();
                     return;
                 }
                 if modifiers.control && key == "v" {
                     if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                        self.query.push_str(text.trim());
+                        insert_at_cursor(&mut self.query, &mut self.query_cursor, text.trim());
                         self.recompute();
                         cx.notify();
                     }
@@ -1414,7 +1633,8 @@ impl WindRun {
                 }
                 if let Some(text) = &event.keystroke.key_char {
                     if !modifiers.control && !modifiers.alt && !modifiers.platform && !text.chars().any(|c| c.is_control()) {
-                        self.query.push_str(text);
+                        let text = text.clone();
+                        insert_at_cursor(&mut self.query, &mut self.query_cursor, &text);
                         self.recompute();
                         cx.notify();
                     }
@@ -1473,13 +1693,13 @@ impl WindRun {
                     let _ = text;
                 }
                 if key == "up" {
-                    self.settings_sel = step(self.settings_sel, -1, 9);
+                    self.settings_sel = step(self.settings_sel, -1, 7);
                     cx.notify();
                 } else if key == "down" {
-                    self.settings_sel = step(self.settings_sel, 1, 9);
+                    self.settings_sel = step(self.settings_sel, 1, 7);
                     cx.notify();
                 } else if let Some(index) = number_key(key) {
-                    if index < 9 {
+                    if index < 7 {
                         self.settings_sel = index;
                         self.activate_setting(cx);
                         cx.notify();
@@ -1491,15 +1711,15 @@ impl WindRun {
             }
             Mode::Power => {
                 if key == "up" {
-                    self.power_sel = step(self.power_sel, -1, 7);
+                    self.power_sel = step(self.power_sel, -1, 6);
                     self.confirm_power = None;
                     cx.notify();
                 } else if key == "down" {
-                    self.power_sel = step(self.power_sel, 1, 7);
+                    self.power_sel = step(self.power_sel, 1, 6);
                     self.confirm_power = None;
                     cx.notify();
                 } else if let Some(index) = number_key(key) {
-                    if index < 7 {
+                    if index < 6 {
                         self.power_sel = index;
                         self.activate_power_selection(cx);
                         cx.notify();
@@ -1570,7 +1790,7 @@ impl WindRun {
                 }
             }
             Mode::Hotkeys => {
-                let rows = config::HOTKEY_COUNT + 1;
+                let rows = config::HOTKEY_COUNT;
                 if key == "up" {
                     self.hotkey_sel = step(self.hotkey_sel, -1, rows);
                     cx.notify();
@@ -1650,7 +1870,13 @@ impl WindRun {
         // Room for the text: window width minus the header padding, box
         // border/padding, the ">" and the gaps (measured, plus a safety margin).
         let max_px = self.mode.size().0 as f32 - 125.0;
-        let shown = fit_tail(if empty { placeholder } else { self.query.as_str() }, 20., max_px);
+        let cursor = self.query_cursor.min(self.query.chars().count());
+        let (before, after) = if empty {
+            (String::new(), String::new())
+        } else {
+            fit_cursor(&self.query, cursor, 20., max_px)
+        };
+        let shown = if empty { placeholder.to_string() } else { before.clone() };
         let color = if empty { p.muted } else { p.text };
         let on = self.caret_on;
         // Windows 10: square box with an accent outline. Windows 11: rounded
@@ -1662,7 +1888,7 @@ impl WindRun {
             .h(px(40.))
             .rounded(px(p.r_box))
             .border_1()
-            .border_color(if p.win11 { rgb(p.border) } else { rgb(p.accent) })
+            .border_color(if p.rounded { rgb(p.border) } else { rgb(p.accent) })
             .bg(rgb(p.panel))
             .child(
                 div()
@@ -1689,10 +1915,20 @@ impl WindRun {
                                     .text_color(rgb(color))
                                     .child(shown),
                             )
-                            .when(!empty, |this| this.child(caret(p, on, 22.))),
+                            .when(!empty, |this| this.child(caret(p, on, 22.)))
+                            .when(!empty, |this| {
+                                this.child(
+                                    div()
+                                        .flex_none()
+                                        .whitespace_nowrap()
+                                        .text_size(px(20.))
+                                        .text_color(rgb(color))
+                                        .child(after),
+                                )
+                            }),
                     ),
             )
-            .when(p.win11, |this| {
+            .when(p.rounded, |this| {
                 this.child(div().flex_none().h(px(2.)).mx_2().rounded(px(1.)).bg(rgb(p.accent)))
             })
     }
@@ -1888,7 +2124,13 @@ impl WindRun {
         let empty = self.query.is_empty();
         let placeholder = self.tr(Key::ReplyPlaceholder);
         let max_px = self.mode.size().0 as f32 - 135.0;
-        let shown = fit_tail(if empty { placeholder } else { self.query.as_str() }, 15., max_px);
+        let cursor = self.query_cursor.min(self.query.chars().count());
+        let (before, after) = if empty {
+            (String::new(), String::new())
+        } else {
+            fit_cursor(&self.query, cursor, 15., max_px)
+        };
+        let shown = if empty { placeholder.to_string() } else { before };
         let on = self.caret_on;
         div()
             .flex()
@@ -1900,7 +2142,7 @@ impl WindRun {
             .px_3()
             .rounded(px(p.r_box))
             .border_1()
-            .border_color(if p.win11 { rgb(p.border) } else { rgb(p.accent) })
+            .border_color(if p.rounded { rgb(p.border) } else { rgb(p.accent) })
             .bg(rgb(p.panel))
             .child(div().flex_none().text_size(px(16.)).text_color(rgb(p.accent_text)).child(">"))
             .child(
@@ -1919,7 +2161,17 @@ impl WindRun {
                             .text_color(rgb(if empty { p.muted } else { p.text }))
                             .child(shown),
                     )
-                    .when(!empty, |this| this.child(caret(p, on, 18.))),
+                    .when(!empty, |this| this.child(caret(p, on, 18.)))
+                    .when(!empty, |this| {
+                        this.child(
+                            div()
+                                .flex_none()
+                                .whitespace_nowrap()
+                                .text_size(px(15.))
+                                .text_color(rgb(p.text))
+                                .child(after),
+                        )
+                    }),
             )
     }
 
@@ -2103,29 +2355,35 @@ impl WindRun {
                 self.simple_list(p, &rows, self.uninstall_sel, 7, false).into_any_element()
             }
             Mode::Settings => {
-                let key = if self.config.gemini.api_key.is_empty() {
+                let provider = self.config.provider;
+                let key = if self.config.api_key(provider).is_empty() {
                     self.tr(Key::ValNotSet).to_string()
                 } else {
                     self.tr(Key::ValSet).to_string()
                 };
+                // While editing, the blinking caret sits at `edit_cursor`
+                // (Left/Right move it); the shown window keeps it visible.
+                let edit_shown = |buffer: &str| {
+                    let cursor = self.edit_cursor.min(buffer.chars().count());
+                    let (before, after) = fit_cursor(buffer, cursor, 11., 290.);
+                    format!("{}{}{}", before, self.caret_char(), after)
+                };
                 let key_value = match &self.edit {
-                    Some((SettingsField::ApiKey, buffer)) => {
-                        format!("{}{}", fit_tail(buffer, 11., 290.), self.caret_char())
-                    }
+                    Some((SettingsField::ApiKey, buffer)) => edit_shown(buffer),
                     _ => key,
                 };
                 let model_value = match &self.edit {
-                    Some((SettingsField::Model, buffer)) => {
-                        format!("{}{}", fit_tail(buffer, 11., 290.), self.caret_char())
-                    }
-                    _ => self.config.gemini.model.clone(),
+                    Some((SettingsField::Model, buffer)) => edit_shown(buffer),
+                    _ => self.config.model(provider).to_string(),
                 };
+                let theme_label = self.theme_def().label.clone();
                 let theme_value = if self.config.theme_style.is_some() {
-                    self.style().label().to_string()
+                    theme_label
                 } else {
-                    format!("{} ({})", self.style().label(), self.tr(Key::ValAuto))
+                    format!("{} ({})", theme_label, self.tr(Key::ValAuto))
                 };
                 let rows = vec![
+                    (self.tr(Key::SetProvider).to_string(), provider.label().to_string()),
                     (self.tr(Key::SetApiKey).to_string(), key_value),
                     (self.tr(Key::SetModel).to_string(), model_value),
                     (self.tr(Key::SetLanguage).to_string(), self.config.language.native_name().to_string()),
@@ -2135,11 +2393,8 @@ impl WindRun {
                         self.tr(Key::SetAutorun).to_string(),
                         if self.config.register_autorun { self.tr(Key::ValOn).to_string() } else { self.tr(Key::ValOff).to_string() },
                     ),
-                    (self.tr(Key::SetReindex).to_string(), self.tr(Key::ValEnter).to_string()),
-                    (self.tr(Key::SetOpenConfig).to_string(), String::new()),
-                    (self.tr(Key::SetOpenData).to_string(), String::new()),
                 ];
-                self.simple_list(p, &rows, self.settings_sel, 9, true).into_any_element()
+                self.simple_list(p, &rows, self.settings_sel, 7, true).into_any_element()
             }
             Mode::Power => {
                 let timer_detail = match self.active_timer {
@@ -2153,7 +2408,6 @@ impl WindRun {
                     (self.tr(Key::PwRestart).to_string(), self.tr(Key::PwConfirm).to_string()),
                     (self.tr(Key::PwShutDown).to_string(), self.tr(Key::PwConfirm).to_string()),
                     (self.tr(Key::PwTimer).to_string(), timer_detail),
-                    (self.tr(Key::Back).to_string(), String::new()),
                 ];
                 self.simple_list(p, &rows, self.power_sel, 8, true).into_any_element()
             }
@@ -2273,8 +2527,11 @@ impl WindRun {
                     Key::InstallApps,
                     Key::UninstallApps,
                     Key::Settings,
+                    Key::SetReindex,
+                    Key::SetOpenConfig,
+                    Key::SetOpenData,
                 ];
-                let mut rows: Vec<(String, String)> = actions
+                let rows: Vec<(String, String)> = actions
                     .iter()
                     .enumerate()
                     .map(|(index, key)| {
@@ -2290,8 +2547,7 @@ impl WindRun {
                         (self.tr(*key).to_string(), detail)
                     })
                     .collect();
-                rows.push((self.tr(Key::Back).to_string(), String::new()));
-                self.simple_list(p, &rows, self.hotkey_sel, 7, true).into_any_element()
+                self.simple_list(p, &rows, self.hotkey_sel, 9, true).into_any_element()
             }
         }
     }
@@ -2306,7 +2562,7 @@ impl Render for WindRun {
             let mode = self.mode;
             window.on_next_frame(move |_, _| platform::show_centered(mode));
         }
-        let p = palette(self.theme, self.style());
+        let p = palette(self.theme, self.theme_def());
         let background = if self.theme.blur {
             rgba(((p.bg << 8) | p.alpha as u32) as u32)
         } else {

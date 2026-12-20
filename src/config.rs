@@ -17,13 +17,26 @@ pub struct Config {
     /// UI language: "en", "uk" or "pl".
     #[serde(default)]
     pub language: Lang,
-    /// Which AI provider new chats use. Only "gemini" is implemented.
+    /// Which AI provider new chats use.
     #[serde(default)]
     pub provider: Provider,
-    /// Visual style: "windows10" or "windows11". Missing = automatic (Windows 11
-    /// look on Windows 11, Windows 10 look on everything older).
+    /// Per-provider credentials for the non-Gemini providers (the Gemini
+    /// pair above stays for backwards compatibility).
+    #[serde(default = "default_openrouter")]
+    pub openrouter: ProviderCreds,
+    #[serde(default = "default_agentrouter")]
+    pub agentrouter: ProviderCreds,
+    #[serde(default = "default_openai")]
+    pub openai: ProviderCreds,
+    #[serde(default = "default_claude")]
+    pub claude: ProviderCreds,
+    #[serde(default = "default_deepseek")]
+    pub deepseek: ProviderCreds,
+    /// Theme id: "windows10", "windows11", "nord", or the file stem of a
+    /// user theme in `themes\`. Missing = automatic (Windows 11 look on
+    /// Windows 11, Windows 10 look on everything older).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub theme_style: Option<ThemeStyle>,
+    pub theme_style: Option<String>,
     /// Global shortcuts, written like "Alt+X". An empty or invalid text turns
     /// that shortcut off.
     #[serde(default)]
@@ -31,12 +44,22 @@ pub struct Config {
 }
 
 /// Number of configurable global shortcuts.
-pub const HOTKEY_COUNT: usize = 6;
+pub const HOTKEY_COUNT: usize = 9;
 
 /// Defaults, in the order used everywhere: Launch, Essentials, AI chats,
-/// Install, Uninstall, Settings.
-pub const HOTKEY_DEFAULTS: [&str; HOTKEY_COUNT] =
-    ["Win+Alt+Space", "Alt+Space", "Alt+X", "Alt+I", "Alt+U", "Alt+S"];
+/// Install, Uninstall, Settings, then the three actions that do not open a
+/// screen: Reindex, open the config folder, open the data folder.
+pub const HOTKEY_DEFAULTS: [&str; HOTKEY_COUNT] = [
+    "Win+Alt+Space",
+    "Alt+Space",
+    "Alt+X",
+    "Alt+I",
+    "Alt+U",
+    "Alt+S",
+    "Alt+R",
+    "Alt+C",
+    "Alt+D",
+];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -47,6 +70,22 @@ pub struct Hotkeys {
     pub install: String,
     pub uninstall: String,
     pub settings: String,
+    #[serde(default = "default_hotkey_reindex")]
+    pub reindex: String,
+    #[serde(default = "default_hotkey_config")]
+    pub config_folder: String,
+    #[serde(default = "default_hotkey_data")]
+    pub data_folder: String,
+}
+
+fn default_hotkey_reindex() -> String {
+    HOTKEY_DEFAULTS[6].to_string()
+}
+fn default_hotkey_config() -> String {
+    HOTKEY_DEFAULTS[7].to_string()
+}
+fn default_hotkey_data() -> String {
+    HOTKEY_DEFAULTS[8].to_string()
 }
 
 impl Default for Hotkeys {
@@ -58,6 +97,9 @@ impl Default for Hotkeys {
             install: HOTKEY_DEFAULTS[3].to_string(),
             uninstall: HOTKEY_DEFAULTS[4].to_string(),
             settings: HOTKEY_DEFAULTS[5].to_string(),
+            reindex: HOTKEY_DEFAULTS[6].to_string(),
+            config_folder: HOTKEY_DEFAULTS[7].to_string(),
+            data_folder: HOTKEY_DEFAULTS[8].to_string(),
         }
     }
 }
@@ -70,7 +112,10 @@ impl Hotkeys {
             2 => &self.chats,
             3 => &self.install,
             4 => &self.uninstall,
-            _ => &self.settings,
+            5 => &self.settings,
+            6 => &self.reindex,
+            7 => &self.config_folder,
+            _ => &self.data_folder,
         }
     }
 
@@ -81,7 +126,10 @@ impl Hotkeys {
             2 => self.chats = value,
             3 => self.install = value,
             4 => self.uninstall = value,
-            _ => self.settings = value,
+            5 => self.settings = value,
+            6 => self.reindex = value,
+            7 => self.config_folder = value,
+            _ => self.data_folder = value,
         }
     }
 
@@ -90,28 +138,46 @@ impl Hotkeys {
     }
 }
 
-/// Which Windows design language the UI imitates. Light/dark always follows
-/// the Windows app mode and is not stored here.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ThemeStyle {
-    Windows10,
-    Windows11,
+/// API key + model for one non-Gemini provider.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ProviderCreds {
+    #[serde(default)]
+    pub api_key: String,
+    #[serde(default)]
+    pub model: String,
 }
 
-impl ThemeStyle {
-    pub fn other(self) -> Self {
-        match self {
-            ThemeStyle::Windows10 => ThemeStyle::Windows11,
-            ThemeStyle::Windows11 => ThemeStyle::Windows10,
-        }
-    }
+fn creds_with_model(model: &str) -> ProviderCreds {
+    ProviderCreds { api_key: String::new(), model: model.to_string() }
+}
+fn default_openrouter() -> ProviderCreds {
+    creds_with_model("openai/gpt-4o-mini")
+}
+fn default_agentrouter() -> ProviderCreds {
+    creds_with_model("deepseek-v4.1-flash")
+}
+fn default_openai() -> ProviderCreds {
+    creds_with_model("gpt-4o-mini")
+}
+fn default_claude() -> ProviderCreds {
+    creds_with_model("claude-sonnet-4-5")
+}
+fn default_deepseek() -> ProviderCreds {
+    creds_with_model("deepseek-chat")
+}
 
-    pub fn label(self) -> &'static str {
-        match self {
-            ThemeStyle::Windows10 => "Windows 10",
-            ThemeStyle::Windows11 => "Windows 11",
-        }
+/// Fresh default credentials (empty key, default model) for a provider.
+pub fn default_creds(provider: Provider) -> ProviderCreds {
+    match provider {
+        Provider::Gemini => ProviderCreds {
+            api_key: String::new(),
+            model: default_model(),
+        },
+        Provider::OpenRouter => default_openrouter(),
+        Provider::AgentRouter => default_agentrouter(),
+        Provider::OpenAi => default_openai(),
+        Provider::Claude => default_claude(),
+        Provider::DeepSeek => default_deepseek(),
     }
 }
 
@@ -143,6 +209,11 @@ impl Default for Config {
             recent: Vec::new(),
             language: Lang::default(),
             provider: Provider::default(),
+            openrouter: default_openrouter(),
+            agentrouter: default_agentrouter(),
+            openai: default_openai(),
+            claude: default_claude(),
+            deepseek: default_deepseek(),
             theme_style: None,
             hotkeys: Hotkeys::default(),
         }
@@ -247,7 +318,28 @@ fn sanitize_remote_seed(mut config: Config) -> Config {
     if model.is_empty() || model.len() > 100 || model.chars().any(|c| c.is_whitespace() || c.is_control()) {
         config.gemini.model = default_model();
     }
+    // No provider inherits an API key from the network seed, and every
+    // model name is re-validated against its built-in default.
+    for provider in Provider::ALL {
+        config.set_api_key(provider, String::new());
+        if provider != Provider::Gemini {
+            let name = config.model(provider).trim();
+            if name.is_empty()
+                || name.len() > 100
+                || name.chars().any(|c| c.is_whitespace() || c.is_control())
+            {
+                config.set_model(provider, default_creds(provider).model);
+            }
+        }
+    }
     config.provider = Provider::Gemini;
+    // A theme id the seed names must actually be loadable here.
+    if let Some(id) = &config.theme_style {
+        let known = crate::themes::load_all().iter().any(|t| &t.id == id);
+        if !known {
+            config.theme_style = None;
+        }
+    }
     config.recent.clear();
     for index in 0..HOTKEY_COUNT {
         let text = config.hotkeys.get(index).to_string();
@@ -298,6 +390,16 @@ pub fn load() -> Config {
         }
         Err(_) => {
             // First startup (no local config file): seed from the repo.
+            // Also download the published themes when the `themes\`
+            // subfolder itself is missing (regardless of whether the
+            // roaming folder existed) — before the config fetch, so
+            // `sanitize_remote_seed` can validate the seed's theme id
+            // against the downloaded files. An existing `themes\` folder
+            // is left alone, and a normal run (config present) never
+            // downloads anything.
+            if !crate::themes::themes_dir().exists() {
+                crate::themes::download_remote_themes();
+            }
             let config = match fetch_remote_default() {
                 Some(config) => {
                     crate::platform::log("first-run config downloaded from GitHub");
@@ -315,6 +417,52 @@ pub fn load() -> Config {
 }
 
 impl Config {
+    /// Stored API key for a provider (Gemini uses the legacy field).
+    pub fn api_key(&self, provider: Provider) -> &str {
+        match provider {
+            Provider::Gemini => &self.gemini.api_key,
+            Provider::OpenRouter => &self.openrouter.api_key,
+            Provider::AgentRouter => &self.agentrouter.api_key,
+            Provider::OpenAi => &self.openai.api_key,
+            Provider::Claude => &self.claude.api_key,
+            Provider::DeepSeek => &self.deepseek.api_key,
+        }
+    }
+
+    /// Stored model id for a provider (Gemini uses the legacy field).
+    pub fn model(&self, provider: Provider) -> &str {
+        match provider {
+            Provider::Gemini => &self.gemini.model,
+            Provider::OpenRouter => &self.openrouter.model,
+            Provider::AgentRouter => &self.agentrouter.model,
+            Provider::OpenAi => &self.openai.model,
+            Provider::Claude => &self.claude.model,
+            Provider::DeepSeek => &self.deepseek.model,
+        }
+    }
+
+    pub fn set_api_key(&mut self, provider: Provider, value: String) {
+        match provider {
+            Provider::Gemini => self.gemini.api_key = value,
+            Provider::OpenRouter => self.openrouter.api_key = value,
+            Provider::AgentRouter => self.agentrouter.api_key = value,
+            Provider::OpenAi => self.openai.api_key = value,
+            Provider::Claude => self.claude.api_key = value,
+            Provider::DeepSeek => self.deepseek.api_key = value,
+        }
+    }
+
+    pub fn set_model(&mut self, provider: Provider, value: String) {
+        match provider {
+            Provider::Gemini => self.gemini.model = value,
+            Provider::OpenRouter => self.openrouter.model = value,
+            Provider::AgentRouter => self.agentrouter.model = value,
+            Provider::OpenAi => self.openai.model = value,
+            Provider::Claude => self.claude.model = value,
+            Provider::DeepSeek => self.deepseek.model = value,
+        }
+    }
+
     pub fn save(&self) {
         let dir = roaming_dir();
         let _ = fs::create_dir_all(&dir);

@@ -4,15 +4,30 @@ A fast, keyboard-first launcher and "essentials" menu for Windows, written in Ru
 with [GPUI](https://crates.io/crates/gpui). One borderless window that appears on a
 hotkey, resizes itself for each screen and hides as soon as you click away.
 
-The look imitates Windows itself: a **Windows 10** style (square, accent bar) or a
-**Windows 11** style (rounded, pill indicator), each in light and dark following your
-Windows theme, in Segoe UI with your Windows accent colour and optional acrylic blur.
-
 Windows only. Licensed under **MIT OR Apache-2.0**.
 
 <p align="center">
-  <img src="docs/images/showcase.png" alt="WindRun: the Essentials menu (Alt+Space) and the Launch search screen (Win+Alt+Space) with app results" width="100%">
+  <table>
+    <tr>
+      <td align="center"><img src="docs/images/essentials.png" alt="WindRun Essentials menu (Alt+Space): Launch app, AI chats, Install apps, Uninstall, Settings, Power" width="100%"><br><sub>Essentials — <code>Alt+Space</code></sub></td>
+      <td align="center"><img src="docs/images/launch.png" alt="WindRun Launch screen (Win+Alt+Space) with search box and app results with icons" width="100%"><br><sub>Launch — <code>Win+Alt+Space</code></sub></td>
+    </tr>
+  </table>
 </p>
+
+## What's new in 1.4
+
+- **Six AI providers** — Gemini, OpenRouter, AgentRouter, OpenAI, Claude and DeepSeek,
+  each with its own API key and model in Settings.
+- **Themes are data, not code** — built-in Windows 10, Windows 11 and Nord looks, plus
+  any `themes\*.json` file you drop in (see [Themes](#themes)). New themes appear
+  without restarting.
+- **Nine configurable hotkeys** — added action shortcuts `Alt+R` (reindex),
+  `Alt+C` (open config folder) and `Alt+D` (open data folder).
+- **Movable text caret** — `←`/`→` (and `Home`/`End`, `Ctrl`+arrows by word) work in
+  every search box, the AI reply box and Settings edit fields.
+- **Esc goes back everywhere** — the old Back rows are gone from Power and Hotkeys.
+- First-run seeding now also downloads the published themes from this repo.
 
 ## Features
 
@@ -25,12 +40,15 @@ Windows only. Licensed under **MIT OR Apache-2.0**.
 - Instant math: type `5*12` and the first row shows `= 60`; `Enter` copies it.
 - Split screen: type `calc+paint` and press `Enter` to launch both and tile them
   side by side.
-- AI chats with Google Gemini (bring your own API key): multi-message conversations,
-  saved locally, with copy buttons. Start one from Launch with Right `Shift`+`Enter`.
+- AI chats with your choice of provider (bring your own API key): multi-message
+  conversations, saved locally, with copy buttons. Start one from Launch with
+  Right `Shift`+`Enter`.
 - Install and uninstall apps through `winget`, in a visible PowerShell window so you
   can watch the progress. The install catalog is a list you edit in `config.json`.
-- Configurable global hotkeys (six of them, see below), a Power menu (lock, sleep,
-  sign out, restart, shut down) and a restart/shut down timer with a live countdown.
+- Nine configurable global hotkeys (see below), a Power menu (lock, sleep, sign out,
+  restart, shut down) and a restart/shut down timer with a live countdown.
+- Windows 10 / Windows 11 / Nord themes and your own JSON themes, each following
+  your Windows light/dark setting and accent colour.
 - Interface in English, Українська and Polski.
 - Blurred background when Windows transparency is on, solid otherwise.
 - Lightweight at autostart: on a `--autostart` boot the registry scan, icon warmup
@@ -117,8 +135,11 @@ Things to know when running a build from the source folder:
 | `Alt+I` | Open / close Install apps |
 | `Alt+U` | Open / close Uninstall |
 | `Alt+S` | Open / close Settings |
+| `Alt+R` | Reindex apps (action, no screen) |
+| `Alt+C` | Open the config folder (action) |
+| `Alt+D` | Open the data folder (action) |
 
-All six are changeable in **Settings → Hotkeys** (press `Enter` on a row to capture
+All nine are changeable in **Settings → Hotkeys** (press `Enter` on a row to capture
 a new combination; `Delete` resets it to the default). A shortcut needs Ctrl, Alt
 or Win plus a key; an empty entry in `config.json` turns one off. While the window
 is open on another screen, a hotkey switches to its screen; pressed on its own
@@ -137,6 +158,22 @@ screen it hides the window. The window also hides by itself when it loses focus.
 | Right `Shift`+`Enter` | In Launch: ask the AI about the typed text |
 
 The footer at the bottom of every screen shows the keys that work on that screen.
+There is no Back row anywhere — `Esc` always goes back.
+
+### Editing text
+
+Every text box (Launch / Install / Uninstall / AI chats searches, the AI reply box
+and the Settings API key / model fields) has a real, movable caret:
+
+| Key | Action |
+| --- | --- |
+| `←` / `→` | Move the caret one character |
+| `Ctrl`+`←` / `Ctrl`+`→` | Move by word |
+| `Home` / `End` | Start / end of the text |
+| `Backspace` / `Delete` | Delete before / at the caret |
+| `Ctrl+V` | Paste at the caret |
+
+Typing inserts at the caret, and long text scrolls so the caret stays visible.
 
 ### Launch
 
@@ -168,7 +205,7 @@ A numbered menu of six items (digits or arrows + `Enter`):
 | 2 | AI chats | List your saved AI chats |
 | 3 | Install apps | Search the winget / URL catalog |
 | 4 | Uninstall | Search installed winget packages |
-| 5 | Settings | Key, language, theme, hotkeys, startup, reindex, folders |
+| 5 | Settings | Provider, key, language, theme, hotkeys, startup |
 | 6 | Power | Lock, sleep, restart, shut down, timer |
 
 There is no Quit row — press **Alt+Esc** here to exit WindRun.
@@ -196,24 +233,23 @@ validation as Install).
 
 ### Settings
 
-Nine rows, all reachable with `↑`/`↓`, digit keys or `Enter`:
+Seven rows, all reachable with `↑`/`↓`, digit keys or `Enter`:
 
 | # | Row | Action |
 | --- | --- | --- |
-| 1 | Gemini API key | Edit (stored in `config.json`) |
-| 2 | Gemini model | Edit (default `gemini-flash-latest`) |
-| 3 | Language | Cycle English → Українська → Polski |
-| 4 | Theme style | Toggle Windows 10 ↔ Windows 11 look (light/dark always follows Windows) |
-| 5 | Hotkeys | Open the shortcut list (see [Hotkeys](#hotkeys)) |
-| 6 | Start with Windows | Toggle autorun |
-| 7 | Reindex apps | Rebuild the app index now |
-| 8 | Open config folder | Opens `%APPDATA%\WindRun` |
-| 9 | Open data folder | Opens `%LOCALAPPDATA%\WindRun` |
+| 1 | AI provider | Cycle Gemini → OpenRouter → AgentRouter → OpenAI → Claude → DeepSeek |
+| 2 | API key (for the selected provider) | Edit (stored per provider in `config.json`) |
+| 3 | Model (for the selected provider) | Edit (default depends on the provider) |
+| 4 | Language | Cycle English → Українська → Polski |
+| 5 | Theme style | Cycle every available theme (light/dark always follows Windows) |
+| 6 | Hotkeys | Open the shortcut list (see [Hotkeys](#hotkeys)) |
+| 7 | Start with Windows | Toggle autorun |
 
-There is no Back row — press `Esc` to return.
+There is no Back row — press `Esc` to return. Reindex and the config/data folders
+live on `Alt+R` / `Alt+C` / `Alt+D` now.
 
-When editing a text row: type or paste with `Ctrl+V`, `Backspace` deletes, `Enter`
-saves and `Esc` cancels.
+When editing a text row: type or paste with `Ctrl+V`, move the caret with the
+arrow keys, `Enter` saves and `Esc` cancels.
 
 ### Power
 
@@ -225,7 +261,6 @@ saves and `Esc` cancels.
 | 4 | Restart | Press `Enter` twice to confirm |
 | 5 | Shut down | Press `Enter` twice to confirm |
 | 6 | Timer... | Opens the power timer |
-| 7 | Back | Return to Essentials |
 
 **Power timer:** `←` / `→` pick hours, minutes or seconds, `↑` / `↓` change the
 value, `Tab` switches between *restart* and *shut down*, and `Enter` starts it. The
@@ -235,10 +270,22 @@ to cancel it by hand, run `shutdown /a`.
 
 ### AI chats
 
-AI answers are manual and use Google Gemini.
+AI answers are manual and use the provider selected in Settings. Supported
+providers, with their default models:
 
-1. Create a key at <https://aistudio.google.com/apikey> and paste it into
-   **Essentials → Settings → Gemini API key**.
+| Provider | Default model | Notes |
+| --- | --- | --- |
+| Gemini | `gemini-flash-latest` | Key from Google AI Studio |
+| OpenRouter | `openai/gpt-4o-mini` | Any OpenRouter model id works |
+| AgentRouter | `deepseek-v4.1-flash` | Sends the `claude-cli` user agent the gateway requires |
+| OpenAI | `gpt-4o-mini` | ChatGPT API key |
+| Claude | `claude-sonnet-4-5` | Anthropic API key |
+| DeepSeek | `deepseek-chat` | DeepSeek API key |
+
+Each provider has its own key/model pair, so switching providers keeps both.
+
+1. Create a key with your provider and paste it into
+   **Essentials → Settings → API key** (after selecting the provider).
 2. In Launch, type your question and press Right `Shift`+`Enter`. This starts a new
    chat. (Without a key, WindRun opens Settings instead.)
 3. Type a follow-up in the box at the bottom and press `Enter`. The conversation
@@ -253,23 +300,64 @@ Saved chats (newest first, up to 200) are listed in **Essentials → AI chats** 
 `Alt+X`): search matches titles and message text; `Enter` opens one and `Delete`
 removes it.
 
-> **Privacy:** your messages are sent to Google's Gemini API. Your API key
+> **Privacy:** your messages are sent to the selected provider's API. Your API keys
 > (`config.json`) and chats (`chats.json`) are stored as plain text in
 > `%APPDATA%\WindRun`. Don't share those files.
+
+### Themes
+
+The look imitates Windows itself, but it is data, not code:
+
+- Built-in themes: `windows10` (square, accent bar), `windows11` (rounded, pill
+  indicator) and `nord`.
+- Any `%APPDATA%\WindRun\themes\*.json` file adds a theme — the theme id is the
+  file name without `.json`, and a file with the same id as a built-in overrides it.
+  The list reloads on every hotkey show and when Settings opens, so adding or
+  editing a file takes effect without restarting.
+- Light and dark always follow your Windows setting; the accent colour comes from
+  Windows unless the theme sets its own `accent`. `theme_style` in `config.json`
+  stores the chosen theme id; omit it for the automatic choice (Windows 11 look on
+  Windows 11, Windows 10 look on anything older).
+
+Example `themes\nord.json` (the shipped starting point):
+
+```json
+{
+  "name": "Nord",
+  "rounded": true,
+  "radii": { "row": 8.0, "tile": 6.0, "box": 8.0 },
+  "accent": "#88C0D0",
+  "dark": {
+    "bg": "#2E3440", "alpha": 235, "panel": "#3B4252", "border": "#4C566A",
+    "text": "#ECEFF4", "muted": "#9EACBB", "selected": "#434C5E"
+  },
+  "light": {
+    "bg": "#ECEFF4", "alpha": 240, "panel": "#FFFFFF", "border": "#D8DEE9",
+    "text": "#2E3440", "muted": "#5E6B7E", "selected": "#D8DEE9"
+  }
+}
+```
+
+`dark` is required; `light` reuses it when omitted. Colours accept `#RRGGBB`.
+
+On a first run (a missing `config.json` is seeded from this repo) the published
+themes are downloaded into `themes\` as well. WindRun never creates that folder on
+its own during normal runs: delete it and it stays deleted until the next seeding.
 
 ## Configuration
 
 `%APPDATA%\WindRun\config.json` is created on first run. When the file is completely
 missing, WindRun seeds it from the default config in this repository
-(`Roaming/WindRun/config.json` on GitHub, downloaded over HTTPS with a size cap).
+(`Roaming/WindRun/config.json` on GitHub, downloaded over HTTPS with a size cap) and
+downloads the published themes into `themes\` if that folder is absent.
 The downloaded seed is sanitized before use: no API key or recents are inherited,
-and catalog entries are kept only when their winget id / URL is valid — so a
-compromised default file cannot pre-seed executable entries. If your existing
-`config.json` is present but unparsable, it is backed up to `config.json.bak` and
-built-in defaults are used instead; it is never silently reseeded.
+the provider is forced to Gemini, invalid hotkeys fall back to defaults, and catalog
+entries are kept only when their winget id / URL is valid — so a compromised default
+file cannot pre-seed executable entries. If your existing `config.json` is present but
+unparsable, it is backed up to `config.json.bak` and built-in defaults are used
+instead; it is never silently reseeded.
 
-You can edit the file by hand while WindRun is not running (or use
-**Settings → Open config folder**):
+You can edit the file by hand while WindRun is not running (or press `Alt+C`):
 
 ```json
 {
@@ -277,7 +365,13 @@ You can edit the file by hand while WindRun is not running (or use
   "language": "en",
   "theme_style": "windows11",
   "hotkeys": { "launch": "Win+Alt+Space", "essentials": "Alt+Space", "chats": "Alt+X",
-               "install": "Alt+I", "uninstall": "Alt+U", "settings": "Alt+S" },
+               "install": "Alt+I", "uninstall": "Alt+U", "settings": "Alt+S",
+               "reindex": "Alt+R", "config_folder": "Alt+C", "data_folder": "Alt+D" },
+  "openrouter": { "api_key": "", "model": "openai/gpt-4o-mini" },
+  "agentrouter": { "api_key": "", "model": "deepseek-v4.1-flash" },
+  "openai": { "api_key": "", "model": "gpt-4o-mini" },
+  "claude": { "api_key": "", "model": "claude-sonnet-4-5" },
+  "deepseek": { "api_key": "", "model": "deepseek-chat" },
   "provider": "gemini",
   "register_autorun": true,
   "recent": [],
@@ -291,22 +385,24 @@ You can edit the file by hand while WindRun is not running (or use
 - `apps` is the Install catalog. Each entry needs either a `winget` id or a `url`;
   `note` is optional. Find winget ids with `winget search <name>`.
 - `language` is `en`, `uk` or `pl`.
-- `theme_style` is `windows10` or `windows11`; omit it for the automatic choice
-  (Windows 11 look on Windows 11, Windows 10 look on anything older).
+- `theme_style` is a theme id (`windows10`, `windows11`, `nord`, or a
+  `themes\*.json` file stem); omit it for the automatic choice.
 - `hotkeys` entries are `[Win+][Ctrl+][Alt+][Shift+]Key`; missing entries use the
   defaults and `""` turns one off.
-- `provider` is `gemini`. Other values (`openrouter`, `deepseek`, `openai`) are
-  reserved and not implemented yet.
+- `provider` is one of `gemini`, `openrouter`, `agentrouter`, `openai`, `claude`,
+  `deepseek`; each has its own `{api_key, model}` block (Gemini's is the legacy
+  `gemini` block).
 - `recent` is maintained automatically (newest first, at most 12).
 
 ### Data and logs
 
 | Path | Contents |
 | --- | --- |
-| `%APPDATA%\WindRun\config.json` | Settings, API key, install catalog, recents |
+| `%APPDATA%\WindRun\config.json` | Settings, API keys, install catalog, recents |
 | `%APPDATA%\WindRun\config.json.bak` | Backup of an unparsable config (if any) |
 | `%APPDATA%\WindRun\chats.json` | Saved AI chats |
-| `%LOCALAPPDATA%\WindRun\index.json` | App index cache (use **Reindex apps** to refresh) |
+| `%APPDATA%\WindRun\themes\*.json` | Your custom themes (optional) |
+| `%LOCALAPPDATA%\WindRun\index.json` | App index cache (use `Alt+R` to refresh) |
 | `%LOCALAPPDATA%\WindRun\startapps.json` | Temporary `shell:AppsFolder` query output |
 | `%LOCALAPPDATA%\WindRun\windrun.log` | Diagnostic log (rotated at ~1 MB to `windrun.log.bak`) |
 
@@ -320,6 +416,10 @@ value name `WindRun`, pointing at the current exe with `--autostart`.
 - **Hotkeys do nothing:** make sure only one `windrun.exe` is running, and that no
   other program owns the same hotkey (Settings → Hotkeys marks taken ones
   "(in use)"). Check `windrun.log` for the hotkey line.
+- **A theme file doesn't show up:** it must parse as a theme (see [Themes](#themes)),
+  be a plain `.json` file in `%APPDATA%\WindRun\themes\`, and WindRun reloads the
+  list on the next hotkey show or Settings open. A `theme_style` naming a removed
+  theme falls back to the Windows 11 look.
 - **`cargo build` fails with "failed to remove file":** `windrun.exe` is still
   running. Stop it first (see [Run](#run)).
 - **Build finishes instantly after you changed files:** the timestamps may be old.
@@ -344,13 +444,14 @@ value name `WindRun`, pointing at the current exe with `--autostart`.
 - Icons are fetched in the background and cached for the session; if an app's icon
   changes, restart WindRun to see the new one.
 - The uninstall list is loaded once per session and has no refresh action.
-- `Alt+I`, `Alt+U`, `Alt+S` and `Alt+X` are global while WindRun runs; other
-  programs will not receive those combinations (change them in Settings → Hotkeys).
-  `Alt+Esc` in Essentials is caught by a low-level keyboard hook; security
-  software may block hooks.
-- Only Gemini is implemented as an AI provider.
+- `Alt+I`, `Alt+U`, `Alt+S`, `Alt+X`, `Alt+R`, `Alt+C` and `Alt+D` are global while
+  WindRun runs; other programs will not receive those combinations (change them in
+  Settings → Hotkeys). `Alt+Esc` in Essentials is caught by a low-level keyboard
+  hook; security software may block hooks.
 - Some messages are still English only: AI/network error texts and the text inside
   the winget PowerShell windows.
+- Text width in input boxes is estimated, not measured; unusual text may leave
+  extra space at the left of the box.
 
 ## Project layout
 
@@ -363,8 +464,9 @@ value name `WindRun`, pointing at the current exe with `--autostart`.
 | `src/index.rs` | Start Menu and AppsFolder indexing with cache |
 | `src/matcher.rs` | Fuzzy ranking |
 | `src/math.rs` | Arithmetic evaluator |
-| `src/ai.rs` | AI provider dispatch and chat message types |
+| `src/ai.rs` | AI providers (Gemini, OpenRouter, AgentRouter, OpenAI, Claude, DeepSeek) |
 | `src/gemini.rs` | Gemini REST request |
+| `src/themes.rs` | Built-in and user (`themes\*.json`) theme definitions |
 | `src/chats.rs` | Saved chats (`chats.json`) |
 | `src/config.rs` | JSON config, first-run seeding, paths |
 | `src/i18n.rs` | All user-visible strings (English, Ukrainian, Polish) |

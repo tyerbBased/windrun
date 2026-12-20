@@ -76,7 +76,7 @@ not a greenfield prototype. Prefer small, surgical changes over rewrites.
 
 ### Window lifecycle (`src/platform.rs`)
 
-- Six global hotkeys are registered on a background thread with a Win32 message
+- Nine global hotkeys are registered on a background thread with a Win32 message
   loop. Defaults (all changeable in Settings > Hotkeys, stored in
   `config.json` > `hotkeys`):
   - `Win+Alt+Space` → `Mode::Launch`, `Alt+Space` → `Mode::Essentials`
@@ -85,6 +85,11 @@ not a greenfield prototype. Prefer small, surgical changes over rewrites.
     `Mode::Uninstall`, `Alt+S` → `Mode::Settings` (when the window is open on
     another screen they switch to theirs, on the same screen they hide it; the
     UI reports its mode through `platform::set_current_mode`)
+  - `Alt+R` → reindex, `Alt+C` → open config folder, `Alt+D` → open data
+    folder (actions, no screen; handed over through `PENDING_ACTION` /
+    `platform::take_pending_action` and run on worker threads). They are
+    changeable like the others but are intentionally not shown in any
+    footer hint.
   - Registration is owned by the hotkey thread. Changes go through
     `platform::set_hotkeys(&hotkeys, paused)`, which stores the parsed
     bindings and posts `WM_HOTKEYS_CHANGED` to that thread. Failed
@@ -146,12 +151,12 @@ comment calls them logical pixels, but the Win32 path uses them as-is).
 | `Essentials` | 480x368 | Six-item essentials menu (Alt+Esc quits WindRun) |
 | `Install` | 760x488 | Searchable winget/URL catalog from `config.json` |
 | `Uninstall` | 760x463 | Searchable list of installed winget packages |
-| `Settings` | 620x500 | Gemini key/model, language, theme style, hotkeys, autorun, reindex, folders (9 rows, all with number keys; no Back row, use Esc) |
-| `Power` | 440x400 | Lock/sleep/sign out/restart/shutdown/timer |
+| `Settings` | 620x500 | AI provider, API key/model (for that provider), language, theme, hotkeys, autorun (7 rows, all with number keys; no Back row, use Esc) |
+| `Power` | 440x358 | Lock/sleep/sign out/restart/shutdown/timer (no Back row, use Esc) |
 | `PowerTimer` | 500x330 | HH:MM:SS restart/shutdown timer |
 | `Ai` | 760x560 | One AI conversation: messages, Copy buttons, reply box |
 | `Chats` | 760x488 | Searchable list of saved AI chats (Essentials or Alt+X) |
-| `Hotkeys` | 620x400 | Six shortcut rows + Back; Enter captures a new shortcut (opened from Settings) |
+| `Hotkeys` | 620x498 | Nine shortcut rows (no Back row, use Esc); Enter captures a new shortcut (opened from Settings) |
 
 Adding a mode requires edits in **all** of these places:
 `Mode` enum, `Mode::index`, `Mode::from_index`, `Mode::size`, `Mode::title`,
@@ -170,9 +175,10 @@ hint match in `WindRun::footer`.
 | `src/matcher.rs` | Fuzzy scoring and apps-before-folders ordering | Ranking and result order |
 | `src/math.rs` | Recursive-descent arithmetic evaluator | Math syntax and formatting |
 | `src/gemini.rs` | Gemini REST request (sends the whole chat history) and error mapping | Gemini behavior |
-| `src/ai.rs` | `Provider`, `ChatMessage`, `Role`, `ai::ask` dispatch (only Gemini implemented) | Adding OpenRouter / DeepSeek / ChatGPT |
+| `src/ai.rs` | `Provider`, `ChatMessage`, `Role`, `ai::ask` dispatch (Gemini, OpenRouter, AgentRouter, OpenAI, DeepSeek, Claude) | AI provider transports |
+| `src/themes.rs` | Built-in + user (`themes\*.json`) theme definitions and loading | Colours, radii, new themes |
 | `src/chats.rs` | `Chat` type, load/save of `chats.json` | Chat storage |
-| `src/config.rs` | JSON config schema, `ThemeStyle`, defaults, paths, save/load | Settings and install catalog |
+| `src/config.rs` | JSON config schema, defaults, paths, save/load | Settings and install catalog |
 | `src/i18n.rs` | `Lang` (en/uk/pl), `Key` enum, `t(lang, key)`, `fmt1` | Every user-visible string |
 
 ### Key functions in `src/ui.rs`
@@ -194,8 +200,10 @@ Search for these names rather than relying on line numbers:
   results arrive as `UiEvent::Icon` and are cached in `icons` by launch target.
 - `recompute_chats` — rebuild `chats_view` from `query` (title first, then message text).
 - `activate_hotkey_row` / `capture_hotkey` — Hotkeys screen: start capturing, store a shortcut.
-- `caret` / `fit_tail` / `glyph_em` / `has_text_input` — blinking caret and keeping the end of
-  long input text inside the box (estimated width, ellipsis at the start).
+- `caret` / `fit_cursor` / `glyph_em` / `has_text_input` — blinking caret kept visible
+  inside the box (window around `query_cursor`/`edit_cursor`, ellipsis at a cut end);
+  `insert_at_cursor` / `backspace_at_cursor` / `delete_at_cursor` / `handle_cursor_key`
+  are the shared text-editing primitives (Left/Right, Ctrl+arrows, Home, End).
 - `copy_message` / `copy_last_answer` / `copy_chat` / `copy_text` — clipboard helpers.
 - `ai_body` / `chat_input` — conversation view and reply box.
 - `tr` / `timer_in` — localized string lookup for the current language.
@@ -208,7 +216,7 @@ Search for these names rather than relying on line numbers:
 - `render` — root layout and `on_key_down`.
 - `palette` / `mix` / `luminance` / `selection_bar` — the look: four colour sets
   (Windows 10/11 × dark/light) plus the Windows accent; free functions.
-- `style` / `refresh_theme` — effective `ThemeStyle`; live re-read of dark/accent.
+- `theme_id` / `theme_def` / `refresh_theme` — effective theme; live re-read of dark/accent.
 - `step` / `number_key` — wrap-around and 1–9 shortcuts.
 - `body(p, cx)` takes the GPUI context because the Copy buttons register click listeners.
 - `resolve_installed` — registry display names → indexed apps.
@@ -280,7 +288,7 @@ score and name. The Launch screen shows 8 results.
 - **Number keys `1`–`9`** jump to and activate that row in Essentials, Settings,
   Hotkeys and Power only. Rows display their number. Essentials has 6 rows (Launch
   app, AI chats, Install, Uninstall, Settings, Power); there is no Quit row:
-  **Alt+Esc in Essentials quits WindRun**. Settings has 9 rows (no Back row). Install, Uninstall and Chats have no number keys: digits
+  **Alt+Esc in Essentials quits WindRun**. Settings has 7 rows (no Back row). Install, Uninstall and Chats have no number keys: digits
   are typed into their search line.
 - **Launch icons**: each row shows a 32 px Explorer icon (.exe/shortcut icon,
   folder icon for folders, app icon for Store apps), fetched on a worker thread
@@ -288,9 +296,12 @@ score and name. The Launch screen shows 8 results.
   entries), the first letter on a tile is shown. Never call the shell for icons
   from the UI thread.
 - **Text boxes** (Launch/Install/Uninstall/Chats search, the AI reply box and
-  Settings edit fields) show a blinking caret (530 ms; solid while typing).
-  Text longer than the box keeps its end visible with a leading `…`. Never
-  render a text box without `fit_tail`.
+  Settings edit fields) show a blinking caret (530 ms; solid while typing) at a
+  movable position: Left/Right (Ctrl = by word), Home, End, Delete, and
+  Backspace/Ctrl+V/typing all act at the caret (`query_cursor` / `edit_cursor`,
+  char indices). Text longer than the box shows a window around the caret with
+  `…` at cut ends. Never render a text box without `fit_cursor`. PowerTimer's
+  Left/Right still switch HH/MM/SS fields (it has no text box).
 - **Math** supports `+ - * / ^`, parentheses, unary `+/-`, postfix `%`, decimals
   with `.` or `,`. `Enter` copies the result and hides the window.
 - **Split screen** only works for `a+b` where both are alphabetic and both match
@@ -312,8 +323,12 @@ score and name. The Launch screen shows 8 results.
     (max 200). Essentials > AI chats or Alt+X (`Mode::Chats`) lists them with a
     search line (matches titles and message text): Enter opens, Delete removes. Esc in `Mode::Ai` goes back to the list if the chat was opened
     from it, otherwise to Launch.
-  - Only Gemini is implemented. `Config.provider` and `Chat.provider` already
-    exist; other providers return "not available yet" from `ai::ask`.
+  - Providers: Gemini (`gemini.rs`), OpenRouter, AgentRouter, OpenAI and
+    DeepSeek (OpenAI-compatible `/chat/completions` in `ai.rs`; AgentRouter
+    additionally sends a `claude-cli` User-Agent or it returns 401), and
+    Claude (Anthropic Messages format in `ai.rs`). Settings > AI provider
+    cycles them; key/model are stored per provider in `config.json`
+    (`gemini`, `openrouter`, `agentrouter`, `openai`, `claude`, `deepseek`).
 - **Language**: Settings > Language cycles English → Українська → Polski and saves
   `language` in `config.json`. All `ui.rs` text goes through `tr(Key::…)`; add a
   string by adding one `Key` row with all three texts in `i18n.rs`.
@@ -341,14 +356,25 @@ score and name. The Launch screen shows 8 results.
   Logoff/restart/shutdown from the Power menu require a second Enter to confirm.
 - **Look and theme**: light/dark always follows
   `HKCU\...\Themes\Personalize\AppsUseLightTheme` (missing value = light) and is
-  not a setting. Settings > Theme style toggles Windows 10 ↔ Windows 11 and saves
-  `theme_style` in `config.json`. While `theme_style` is absent, the look is
-  automatic: Windows 11 on build ≥ 22000, Windows 10 on anything older. All
-  colours and corner radii come from `palette(theme, style)`; `ui.rs` must not
-  hard-code colours or radii. Row height (42) and gap stay identical in both
-  styles so mode sizes do not depend on the style. The window itself stays
-  rectangular in both styles; only inner elements are rounded in the Windows 11
-  look.
+  not a setting. Settings > Theme style cycles every available theme and saves
+  its id in `theme_style` in `config.json`. While `theme_style` is absent, the
+  look is automatic: Windows 11 on build ≥ 22000, Windows 10 on anything older.
+  Themes are data, not code: built-ins `windows10`, `windows11` and `nord`
+  live in `src/themes.rs`, and any `%APPDATA%\WindRun\themes\*.json` file adds
+  a theme (id = file stem; same id as a built-in overrides it). The `themes\`
+  folder is never created locally: only when `config::load` seeds a missing
+  `config.json` and the `themes\` subfolder itself is absent are the repo's
+  published themes downloaded into it (`themes::download_remote_themes`,
+  capped/validated, never overwriting, outcomes logged to `windrun.log`);
+  a normal run (config present) never downloads, so deleting `themes\`
+  afterwards sticks. The theme list is reloaded on every hotkey show
+  (`refresh_theme`) and when Settings opens, so a dropped-in theme appears
+  without restarting. All colours
+  and corner radii come from `palette(theme, def)` over the resolved
+  `ThemeDef`; `ui.rs` must not hard-code colours or radii. Row height (42) and
+  gap stay identical in every theme so mode sizes do not depend on the theme.
+  The window itself stays rectangular in every theme; only inner elements are
+  rounded in rounded themes.
 - **Blur** only when Windows transparency is enabled; otherwise solid.
 - **Focus loss hides the window** after about 140 ms.
 
@@ -382,7 +408,13 @@ score and name. The Launch screen shows 8 results.
   "language": "en",
   "theme_style": "windows11",
   "hotkeys": { "launch": "Win+Alt+Space", "essentials": "Alt+Space", "chats": "Alt+X",
-               "install": "Alt+I", "uninstall": "Alt+U", "settings": "Alt+S" },
+               "install": "Alt+I", "uninstall": "Alt+U", "settings": "Alt+S",
+               "reindex": "Alt+R", "config_folder": "Alt+C", "data_folder": "Alt+D" },
+  "openrouter": { "api_key": "", "model": "openai/gpt-4o-mini" },
+  "agentrouter": { "api_key": "", "model": "deepseek-v4.1-flash" },
+  "openai": { "api_key": "", "model": "gpt-4o-mini" },
+  "claude": { "api_key": "", "model": "claude-sonnet-4-5" },
+  "deepseek": { "api_key": "", "model": "deepseek-chat" },
   "provider": "gemini",
   "register_autorun": true,
   "recent": [],
@@ -394,10 +426,12 @@ score and name. The Launch screen shows 8 results.
 ```
 
 Each `apps` entry needs either `winget` or `url`. `note` is optional.
-`language` is `en`, `uk` or `pl`. `theme_style` is `windows10` or `windows11`;
-omit it for the automatic choice. `hotkeys` entries are `[Win+][Ctrl+][Alt+][Shift+]Key`
-(missing entries use the defaults, `""` turns one off). `provider` is `gemini` (`openrouter`, `deepseek`,
-`openai` are reserved and not implemented).
+`language` is `en`, `uk` or `pl`. `theme_style` is a theme id (`windows10`,
+`windows11`, `nord`, or a `themes\*.json` file stem); omit it for the automatic
+choice. `hotkeys` entries are `[Win+][Ctrl+][Alt+][Shift+]Key`
+(missing entries use the defaults, `""` turns one off). `provider` is one of
+`gemini`, `openrouter`, `agentrouter`, `openai`, `claude`, `deepseek`; each has
+its own `{api_key, model}` block (Gemini's is the legacy `gemini` block).
 
 ## Indexing details
 

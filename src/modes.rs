@@ -54,11 +54,11 @@ impl Mode {
             Mode::Install => (760, 488),
             Mode::Uninstall => (760, 463),
             Mode::Settings => (620, 500),
-            Mode::Power => (440, 400),
+            Mode::Power => (440, 358),
             Mode::PowerTimer => (500, 330),
             Mode::Ai => (760, 560),
             Mode::Chats => (760, 488),
-            Mode::Hotkeys => (620, 400),
+            Mode::Hotkeys => (620, 498),
         }
     }
 

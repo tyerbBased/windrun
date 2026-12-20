@@ -52,6 +52,9 @@ const PENDING_NONE: u8 = 255;
 static HWND_RAW: AtomicIsize = AtomicIsize::new(0);
 static PENDING_MODE: AtomicU8 = AtomicU8::new(PENDING_NONE);
 static PENDING_SHOW: AtomicBool = AtomicBool::new(false);
+/// Action shortcut pressed (indices 6..9: reindex, config folder, data
+/// folder); these run without opening a screen. `PENDING_NONE` = none.
+static PENDING_ACTION: AtomicU8 = AtomicU8::new(PENDING_NONE);
 /// Mode the UI is showing; lets mode shortcuts switch screens instead of hiding.
 static CURRENT_MODE: AtomicU8 = AtomicU8::new(0);
 
@@ -522,8 +525,14 @@ fn start_hotkeys(hotkeys: &config::Hotkeys) {
 
 /// Launch (0) and Essentials (1) toggle the window. The other shortcuts open
 /// their screen; while the window is already open on another screen they
-/// switch to it, and on the same screen they hide it.
+/// switch to it, and on the same screen they hide it. The last three
+/// shortcuts are actions (no screen): they are handed to the UI thread,
+/// which runs them on a worker thread.
 fn hotkey_pressed(index: usize) {
+    if index >= 6 {
+        PENDING_ACTION.store(index as u8, Ordering::SeqCst);
+        return;
+    }
     let mode = hotkey_mode(index);
     if index >= 2 && HWND_RAW.load(Ordering::SeqCst) != 0 {
         let open = unsafe { IsWindowVisible(hwnd()).as_bool() && GetForegroundWindow() == hwnd() };
@@ -582,6 +591,13 @@ pub fn take_pending_mode() -> Option<Mode> {
 
 pub fn take_pending_show() -> bool {
     PENDING_SHOW.swap(false, Ordering::SeqCst)
+}
+
+/// The action shortcut pressed since the last check (6 = reindex,
+/// 7 = config folder, 8 = data folder), if any.
+pub fn take_pending_action() -> Option<usize> {
+    let value = PENDING_ACTION.swap(PENDING_NONE, Ordering::SeqCst);
+    (value != PENDING_NONE).then_some(value as usize)
 }
 
 pub fn apply_mode_size(mode: Mode) {

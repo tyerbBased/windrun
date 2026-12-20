@@ -66,7 +66,6 @@ strings! {
     ReplyPlaceholder => ["Type a follow-up and press Enter...", "Напишіть продовження та натисніть Enter...", "Napisz kolejną wiadomość i naciśnij Enter..."],
 
     // Generic
-    Back => ["Back", "Назад", "Wstecz"],
     Loading => ["Loading...", "Завантаження...", "Ładowanie..."],
     NoResults => ["No results", "Нічого не знайдено", "Brak wyników"],
     EscBack => ["Esc back", "Esc назад", "Esc wstecz"],
@@ -124,14 +123,14 @@ strings! {
         "Pisz, aby szukać   ↑↓ ruch   Enter odinstaluj   Esc wstecz"
     ],
     HintSettings => [
-        "↑↓ move   1-9 edit/toggle   Enter edit/toggle   Esc back",
-        "↑↓ вибір   1-9 змінити   Enter змінити   Esc назад",
-        "↑↓ ruch   1-9 zmień   Enter zmień   Esc wstecz"
+        "↑↓ move   1-7 edit/toggle   Enter edit/toggle   Esc back",
+        "↑↓ вибір   1-7 змінити   Enter змінити   Esc назад",
+        "↑↓ ruch   1-7 zmień   Enter zmień   Esc wstecz"
     ],
     HintPower => [
-        "↑↓ move   1-7 run   Enter run   Esc back",
-        "↑↓ вибір   1-7 виконати   Enter виконати   Esc назад",
-        "↑↓ ruch   1-7 uruchom   Enter uruchom   Esc wstecz"
+        "↑↓ move   1-6 run   Enter run   Esc back",
+        "↑↓ вибір   1-6 виконати   Enter виконати   Esc назад",
+        "↑↓ ruch   1-6 uruchom   Enter uruchom   Esc wstecz"
     ],
     HintTimerActive => [
         "Enter cancel timer   Esc back",
@@ -149,9 +148,9 @@ strings! {
         "Pisz, aby szukać   ↑↓ ruch   Enter otwórz   Delete usuń   Esc wstecz"
     ],
     HintHotkeys => [
-        "↑↓ move   1-6 change   Enter change   Delete reset   Esc back",
-        "↑↓ вибір   1-6 змінити   Enter змінити   Delete скинути   Esc назад",
-        "↑↓ ruch   1-6 zmień   Enter zmień   Delete resetuj   Esc wstecz"
+        "↑↓ move   1-9 change   Enter change   Delete reset   Esc back",
+        "↑↓ вибір   1-9 змінити   Enter змінити   Delete скинути   Esc назад",
+        "↑↓ ruch   1-9 zmień   Enter zmień   Delete resetuj   Esc wstecz"
     ],
     HintHotkeyCapture => [
         "Press the new shortcut   Esc cancel",
@@ -172,8 +171,9 @@ strings! {
     ],
 
     // Settings rows
-    SetApiKey => ["Gemini API key", "Ключ API Gemini", "Klucz API Gemini"],
-    SetModel => ["Gemini model", "Модель Gemini", "Model Gemini"],
+    SetProvider => ["AI provider", "Провайдер ШІ", "Dostawca AI"],
+    SetApiKey => ["API key", "Ключ API", "Klucz API"],
+    SetModel => ["Model", "Модель", "Model"],
     SetLanguage => ["Language", "Мова", "Język"],
     SetThemeStyle => ["Theme style", "Стиль теми", "Styl motywu"],
     SetHotkeys => ["Hotkeys", "Гарячі клавіші", "Skróty klawiszowe"],
@@ -221,7 +221,7 @@ strings! {
     StInvalidWinget => ["Invalid winget id; nothing was run.", "Неприпустимий ідентифікатор winget; нічого не запущено.", "Nieprawidłowy identyfikator winget; nic nie uruchomiono."],
     StInstalling => ["Installing {} in PowerShell...", "Встановлення {} у PowerShell...", "Instalowanie {} w PowerShell..."],
     StUninstalling => ["Uninstalling {} in PowerShell...", "Видалення {} у PowerShell...", "Odinstalowywanie {} w PowerShell..."],
-    StNeedKey => ["Add a Gemini API key first", "Спочатку додайте ключ API Gemini", "Najpierw dodaj klucz API Gemini"],
+    StNeedKey => ["Add an API key first", "Спочатку додайте ключ API", "Najpierw dodaj klucz API"],
     StThinking => ["Thinking...", "Думаю...", "Myślę..."],
     StCopied => ["Copied", "Скопійовано", "Skopiowano"],
     StChatCopied => ["Chat copied", "Чат скопійовано", "Czat skopiowany"],

@@ -10,6 +10,7 @@ mod matcher;
 mod math;
 mod modes;
 mod platform;
+mod themes;
 mod ui;
 
 use gpui::{
