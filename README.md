@@ -18,7 +18,7 @@ Windows only. Licensed under **MIT OR Apache-2.0**.
     </tr>
     <tr>
       <td align="center" valign="top"><img src="docs/images/ai-chats.png" alt="WindRun AI chats list (Alt+X) with a search box and a saved AgentRouter conversation" width="100%"><br><sub>AI chats — <code>Alt+X</code></sub></td>
-      <td align="center" valign="top"><img src="docs/images/ai-chat.png" alt="WindRun AI chat conversation with a user message, an AgentRouter reply with a Copy button, and the follow-up text box" width="100%"><br><sub>AI chat (AgentRouter)</sub></td>
+      <td align="center" valign="top"><img src="docs/images/ai-chat.png" alt="WindRun AI chat conversation with a user message, an AgentRouter reply with a Copy button, and the follow-up text box" width="100%"><br><sub>AI chat</sub></td>
     </tr>
   </table>
 </p>
